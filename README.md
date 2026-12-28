@@ -26,6 +26,12 @@ orca plugin install Vanilla91/tianshu-orca@v1.1.0 --json
 
 首次安装可执行代码时，Orca 会返回 `approval_required`。核对来源、版本和权限后，运行它给出的带 `--approve` 的完整命令。打开一个本机工作区，在右侧栏选择 **天枢 · TIANSHU**。
 
+GitHub 版的插件标识是 `vanilla91.tianshu`。也可以用命令打开面板。若 Orca 下载时提示 `git timed out`，可直接使用下方 ZIP 安装方式。
+
+```sh
+orca plugin open vanilla91.tianshu --panel tianshu
+```
+
 ### 从 ZIP 安装或升级本地版
 
 下载压缩包，解压到本地。进入包含 `tianshu-orca` 子目录的文件夹，确认 `tianshu-orca/orca-plugin.json` 存在。Windows 上可直接使用 PowerShell，无需额外配置 PATH。
@@ -36,6 +42,15 @@ orca plugin install Vanilla91/tianshu-orca@v1.1.0 --json
 ```
 
 核对并执行 Orca 返回的安装命令。文件夹版的插件标识为 `local.tianshu`。已用本地版的用户建议沿用本地安装，升级前备份案卷和最新恢复码。**不要先卸载**，卸载会移除插件存储。
+
+### 已装过天枢
+
+先用 `orca plugin list --json` 确认标识。两种来源的插件存储相互独立，建议只安装一种，避免重复侧栏和案卷指针分离。
+
+| 当前插件 | 打开面板 | 后续升级 |
+| --- | --- | --- |
+| `vanilla91.tianshu` | `orca plugin open vanilla91.tianshu --panel tianshu` | `orca plugin update vanilla91.tianshu` |
+| `local.tianshu` | `orca plugin open local.tianshu --panel tianshu` | 解压新版，按上方步骤对新文件夹运行 `plugin install` |
 
 ## 第一次运行
 
