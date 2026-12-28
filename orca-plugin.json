@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 2,
+  "id": "tianshu",
+  "name": "天枢 · TIANSHU",
+  "version": "1.1.0",
+  "description": "拟案、按岗派工、封存实物与双审交付。可逐岗设置模型、思考深度与头像，含考课、科举与项目知识库。",
+  "engines": { "orca": ">=1.4.324" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "contributes": {
+    "panels": [{
+      "id": "tianshu",
+      "title": "天枢 · TIANSHU",
+      "icon": { "path": "M3 8L12 3L21 8H3ZM5 11H19M6 11V18M10 11V18M14 11V18M18 11V18M4 18H20M2 21H22" },
+      "ui": "html",
+      "entry": "src/panel.html",
+      "whenHidden": "keep"
+    }]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "storage:own" }
+  ]
+}
