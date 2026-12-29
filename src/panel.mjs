@@ -4,6 +4,9 @@ import { rolesView,statsView,rubric,assessForm,examsView,examForm,
   libraryView,sourceForm,historyView,registryView } from './views.mjs'
 import { seatDetail, appointForm, avatarForm, summaryForm } from './seats.mjs'
 import { drawAvatars, readAvatar } from './avatar.mjs'
+import { summaryModel } from './identity.mjs'
+import { move, toggle, standard, readyLayout, automaticPhases, validateTopology } from './topology.mjs'
+import { institutionView, nodeForm, wireEditor } from './institution.mjs'
 
 const $ = id => document.getElementById(id)
 const value = id => $(id)?.value ?? ''
@@ -14,7 +17,8 @@ const dialog = $('dialog')
 const newUI = ()=>({tab:'home',current:false, draft:'',inputs:'',optional:false,filter:'all',governance:'wise',maxWork:8})
 let ui = newUI()
 let state, working=false, pendingRefresh=false, lastContext, toastTimer, watchTimer, watchTurn=0, backoff=0
-const actOnRun = ['approve','advance','pause','resume','redesign','repair','deliver','recheck','handoff','stop','archive','extend','permit','takeControl']
+const actOnRun = ['approve','advance','pause','resume','redesign','repair','deliver','recheck','handoff','stop','archive','extend','permit','takeControl','passGate']
+const fullRoster=()=>['roles','organization'].includes(ui.tab)
 
 async function rpc(op,params={}) {
   const body={op,...params}
@@ -27,11 +31,12 @@ function paint(reset=false) {
   $('banner').innerHTML=encode(banner(state))
   $('nav').innerHTML=encode(navigation(ui.tab))
   const view=ui.tab==='home' ? (ui.current && state.run ? runView(state) : home(state,ui)) :
+    ui.tab==='organization'?institutionView(state,ui):
     ui.tab==='roles'?rolesView(ui) : ui.tab==='exams'?examsView(state,ui) :
     ui.tab==='stats'?statsView(ui) : libraryView(state,ui)
   $('main').innerHTML=encode(view)
-  if(ui.tab==='roles') drawAvatars($('main'),ui.seats)
-  $('foot').innerHTML=encode(html`<span>天枢 1.1</span><span>${icon('folder',12)} <span title="${state.root}">${state.name}</span></span>`)
+  if(fullRoster()) drawAvatars($('main'),ui.seats)
+  $('foot').innerHTML=encode(html`<span>天枢 1.2</span><span>${icon('folder',12)} <span title="${state.root}">${state.name}</span></span>`)
   if(reset) window.scrollTo(0,0)
 }
 function notify(message,bad=false) {
@@ -57,9 +62,11 @@ function help() {
     <p>先点“朕要一座桥”，体验拟案、轻审、立项、执行、封存、双审和裁定。演练只使用本地样例。</p>
     <h3>三等治道</h3>
     <p>明君由你批方案、验成果。昏君仅委托本案，在次数内采纳全部建议并自动处理，保留实物核验和双审，随时可接管。圣人每次只允许一项派工，身份变化后需再选。每次新建后默认回到明君。</p>
-    <p>提交原生任务前，在八岗确认本机 Bot。输入文件仅限工作区内明确列出的文件，材料会提供给相关模型。立项后才会派出执行任务。原生任务会建立专用空终端作为收件箱，请保留它。</p>
+    <p>提交原生任务前，在八岗确认所需 Bot。输入文件仅限工作区内明确列出的文件，材料会提供给相关模型。立项后才会派出执行任务。原生 Bot 使用专用空终端作为收件箱，请保留它。项目 Bot 派工直接使用独立 Orca 聊天。</p>
     <h3>岗位设置</h3>
-    <p>在「八岗」选择岗位。绑定本机身份后可设置模型与思考深度，只有 Orca 提供的档位可以选择。头像默认跟随模型，也可换用立绘或本地图片。自定义仅限本工作区。</p>
+    <p>在「八岗」选择岗位。空岗首次保存模型会自动注册项目 Bot。已有原生 Bot 可绑定后更换模型或思考深度。头像默认跟随模型，也可换用立绘或本地图片。自定义仅限本工作区。</p>
+    <h3>机构设置</h3>
+    <p>在「机构」页拖动 Bot 卡片换岗，拖到连线上拆成串行，拖到并行区合并分支。两处用户介入都能移动。右键或 Delete 启停，单击节点也可以选位置。改动立即保存，Ctrl+Z 撤销。立项或交付处没有介入点时，按本案规则处理。</p>
     <h3>如何接续</h3>
     <p>保持 Orca 和本工作区打开。插件后台会核对在途回执。切换工作区后，回来打开案卷继续。状态不明不会重投。暂停和终止停止新派工，已投递的 Bot 会话仍可能继续。若标为待核，请在对应 Bot 的原生会话核对。</p>
     <h3>验收与归档</h3>
@@ -87,9 +94,9 @@ async function loadHints(rows) {
 }
 async function seats(redraw=true,refreshHints=false) {
   try {
-    const info=await rpc('roster',{compact:ui.tab!=='roles'})
+    const info=await rpc('roster',{compact:!fullRoster()})
     ui.seats=info.seats; ui.history=info.history; ui.rosterError=''
-    if(ui.tab==='roles') {
+    if(fullRoster()) {
       applyHints()
       if(refreshHints || !ui.defaults) void loadHints(ui.seats)
     }
@@ -120,17 +127,17 @@ async function mutate(op,params={},msg) {
     if(params.mode!=='practice') { ui.draft='';ui.optional=false;ui.inputs='';ui.ref=null }
     ui.current=true;ui.tab='home';ui.governance='wise';ui.maxWork=8
   }
-  if (['hold','reinstate','pin','appoint','summaryEffort'].includes(op)) await seats(false)
+  if (['hold','reinstate','pin','appoint','register','adopt','summaryEffort'].includes(op)) await seats(false)
   if (op==='assess') ui.stats=await rpc('stats')
   if (op==='reference') {ui.hits=null;ui.query=''}
-  paint(!['advance','hold','reinstate','pin','appoint','summaryEffort'].includes(op))
+  paint(!['advance','hold','reinstate','pin','appoint','register','adopt','summaryEffort'].includes(op))
   if(msg) notify(msg)
 }
 async function tab(key) {
   close()
   ui.tab=key
   ui.current=false
-  if (key==='roles' || (key==='exams' && !ui.seats)) await seats(false,key==='roles')
+  if (fullRoster() || (key==='exams' && !ui.seats)) await seats(false,key==='roles')
   if (key==='stats') ui.stats=await rpc('stats')
   paint(true)
 }
@@ -146,9 +153,10 @@ function watch() {
       const next=await rpc('state',{run:run.id,...(state.exam?{exam:state.exam.id}:{})})
       if(next.revision!==state.revision) {
         backoff=0
-        const current=state.run?.id
+        const current=state.run?.id,prior=state.topologyHash
         state=current && current!==run.id ? await rpc('state',{run:current,...(state.exam?{exam:state.exam.id}:{})}) : next
-        if (ui.tab==='home' && (!ui.current || current===run.id)) paint()
+        if(ui.tab==='organization' && state.topologyHash!==prior) {ui.undos=[];paint()}
+        else if (ui.tab==='home' && (!ui.current || current===run.id)) paint()
         else notify('案卷有进展 · '+run.title)
       } else backoff=Math.min(4,backoff+1)
     } catch(e) {backoff=4; notify(e.message,true)}
@@ -205,7 +213,7 @@ function showAppointment(choice='') {
 }
 function allowSave() {
   const save=dialog.querySelector('[data-act="appoint"],[data-act="saveSummaryEffort"]')
-  if(save) save.disabled=!value('modelSelect')&&!values('depth')[0]
+  if(save) save.disabled=!value('modelSelect') && (ui.seat?.status==='空缺'||!values('depth')[0])
 }
 async function appointment(agent) {
   if(!agent) throw new Error('没有可用的接入方式，请先在 Orca 安装并登录 Agent。')
@@ -254,6 +262,40 @@ async function change(key) {
     $('refBody').value=text
   }
 }
+async function editTopology(tree,undo=false) {
+  if(!tree) return
+  const current=state.topology,previous=state.topologyHash
+  const topology=validateTopology(tree)
+  if(JSON.stringify(topology)===JSON.stringify(current)) {close();return}
+  const stack=ui.undos||[]
+  if(undo && stack.at(-1)?.after!==previous) {
+    ui.undos=[]
+    paint()
+    throw new Error('机构图已更新，无法撤销其他窗口的设置。')
+  }
+  try {
+    state=await rpc('topology',{topology,previous})
+  } catch(e) {
+    // A background receipt may have advanced the ledger without editing the graph.
+    const latest=await rpc('state')
+    if(latest.scope!==state.scope || latest.revision===state.revision) throw e
+    state=latest
+    if(state.topologyHash!==previous) {
+      ui.undos=[]
+      close()
+      paint()
+      throw new Error('已重新读取其他窗口更新的机构图，请重试。')
+    }
+    state=await rpc('topology',{topology,previous})
+  }
+  ui.undos=undo?stack.slice(0,-1):[...stack.slice(-24),{tree:current,after:state.topologyHash}]
+  close()
+  $('notice').hidden=true
+  paint()
+}
+function reposition(slot,kind,to) {
+  return editTopology(move(state.topology,slot,kind,kind==='swap'?to:Number(to)))
+}
 async function action(act,id) {
   const r=state?.run
   const seat=ui.seat
@@ -270,6 +312,17 @@ async function action(act,id) {
     case 'close': return close()
     case 'tab': return tab(id)
     case 'home': return tab('home')
+    case 'orgNode': return show('调整节点',nodeForm(state.topology,id,ui.seats))
+    case 'orgUndo': return editTopology(ui.undos?.at(-1)?.tree,true)
+    case 'orgReset': return editTopology(standard())
+    case 'orgReady': {
+      await seats(false)
+      if(!ui.seats) throw new Error(ui.rosterError)
+      return editTopology(readyLayout(state.topology,ui.seats))
+    }
+    case 'orgToggle': return editTopology(toggle(state.topology,id))
+    case 'orgMove': return reposition(id,...value('orgDestination').split(':'))
+    case 'passGate': return mutate(act,{gate:id,note:value('gateNote')},'已记录介入并继续派工。')
     case 'refreshSeats': return seats(true,true)
     case 'mode':ui.governance=id;paint();return
     case 'permit':return mutate(act,{ticket:id})
@@ -277,8 +330,9 @@ async function action(act,id) {
     case 'new': {
       const goal=value('goal')
       if(!goal.trim()){ $('goal').focus(); throw new Error('请先填写目标和交付要求。') }
-      return mutate('new',{mode:'native',goal,governance:ui.governance,delegate:ui.governance==='foolish',
-        maxWork:ui.governance==='foolish'?number('maxWork'):8,inputs:value('inputs').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),
+      const delegate=automaticPhases(state.topology,ui.governance).length>0
+      return mutate('new',{mode:'native',goal,governance:ui.governance,delegate,
+        maxWork:delegate?number('maxWork'):8,inputs:value('inputs').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),
         optional:yes('optional'),ref:ui.ref||null},'已创建原生任务')
     }
     case 'practice': return mutate('new',{mode:'practice',governance:ui.governance})
@@ -349,6 +403,9 @@ async function action(act,id) {
       return
     }
     case 'hold':case 'reinstate':case 'pin':return mutate(act,{role:seat.role,bot:seat.id},'名册已更新。待派任务可回到案卷继续。')
+    case 'adopt':return mutate('adopt',{role:seat.role,bot:seat.id,candidate:seat.candidate.id},'后续派工已切换至原生 Bot。')
+    case 'registerSummary':return mutate('register',{role:seat.role,bot:null,previousPin:seat.pinned,
+      agent:'qwen-local',model:summaryModel.id},'已注册本机摘要岗。')
     case 'pinConfigure':case 'appointment': {
       if(act==='pinConfigure') {
         state=await rpc('pin',{role:seat.role,bot:seat.id})
@@ -367,6 +424,9 @@ async function action(act,id) {
       if(!model && !effort) throw new Error('请选择新型号或思考深度。')
       if(!model && value('agentSelect')!==seat.agent) throw new Error('切换接入方式时请选择型号或使用默认型号。')
       const expected={agent:seat.agent,model:seat.model,effort:seat.effort}
+      if(seat.status==='空缺'||seat.source==='project') return mutate('register',{
+        role:seat.role,bot:seat.id,previousPin:seat.pinned,agent:value('agentSelect'),model,effort,expected},
+        seat.status==='空缺'?'已注册项目 Bot，可在机构设置中编排。':'项目 Bot 设置已更新。')
       return mutate('appoint',{role:seat.role,bot:seat.id,agent:value('agentSelect'),model,effort,expected,applyNative:true},
         '已核对 Orca 回执，岗位设置已更新。')
     }
@@ -432,5 +492,11 @@ window.orca.on('workspace.changed',event=>{
   const id=event.context?.workspaceId||null
   if(lastContext!==undefined && id!==lastContext) {close(); state=null; ui=newUI(); $('main').textContent='正在切换工作区…';void synchronize()}
   lastContext=id
+})
+wireEditor($('main'),{
+  tree:()=>state.topology,locked:()=>working||!state||dialog.open,
+  toggle:id=>void runAction(()=>action('orgToggle',id)),
+  drop:(slot,kind,to)=>void runAction(()=>reposition(slot,kind,to)),
+  undo:()=>void runAction(()=>action('orgUndo')),warn:text=>notify(text,true)
 })
 void synchronize()

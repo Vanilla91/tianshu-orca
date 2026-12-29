@@ -132,7 +132,7 @@ export async function fixture(t,opts={},storage=new Map()) {
     async op(op,body={}) {
       const s=await this.read()
       const p={op,scope:s.scope,revision:s.revision,...body}
-      if (!['new','exam','reference','state'].includes(op) && !p.run) p.run=s.run?.id
+      if (!['new','exam','reference','state','register','topology'].includes(op) && !p.run) p.run=s.run?.id
       if (['submit','grade','reserve'].includes(op)) p.exam=s.exam.id
       return this.app.call(p)
     },

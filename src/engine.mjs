@@ -1,17 +1,18 @@
 import {
-  ARCH, COUNSEL, ASSIST, AUDIT, INSPECT, SPECIAL, constructionRelay, canExecute, offices, need, event, now, uid, hash,
-  str, list, uniq, one, planOf, revise, adviceOf, approvalFor, frozen, specification, reviewOf, pretty,
+  COUNSEL, ASSIST, AUDIT, INSPECT, SPECIAL, constructionRelay, canExecute, offices, need, event, now, uid, hash,
+  str, list, uniq, one, revise, adviceOf, approvalFor, frozen, specification, reviewOf, pretty,
   actorFor, confirmedExit, quotaExit, integer
 } from './contracts.mjs'
 import { collect, snapshot, checkSnapshot, deliver, verifyResult, saveCheckpoint, retainDrafts, checkpointFiles, verifyRecords, decisionRecord } from './vault.mjs'
 import { executionReport, inspectPacket, makeAttempt, openResponse, practice, bridgeGoal } from './packets.mjs'
 import { Native, summarize } from './orca.mjs'
+import { occupant, on, canRelay, isDefault, validateTopology, automaticPhases } from './topology.mjs'
+import { flowOf, phaseAuto, subjectOf, activeReviews, verifyRoute, routedPlan, nextMove } from './routing.mjs'
 
 export const openAttempt = a => ['claimed','sent','uncertain'].includes(a.status)
-const reviewing = a => [INSPECT,AUDIT].includes(a.role)
+const reviewing = a => ['inspect','audit'].includes(a.kind)
 const jobs = a => ['work','repair'].includes(a.kind)
 const practiceRoster = offices.map(o=>({...o,available:true,status:'演练',id:'practice-' + o.role,agent:'演练'}))
-const reviewSteps = [{role:INSPECT,kind:'inspect'}, {role:AUDIT,kind:'audit'}]
 const lastFor = (run,key) => run.attempts.findLast(a=>a.key === key)
 export const overdue = run=>run.phase==='repair' && !!run.due && Date.parse(run.due)<=Date.now()
 export function deadline(value) {
@@ -26,31 +27,43 @@ export function create(project, { goal, title, mode, inputs = [], optional = fal
   one(mode,['practice','native'],'运行模式')
   one(governance,['wise','sage','foolish'],'治道')
   const demo = mode === 'practice'
-  need(demo || governance!=='foolish' || delegate===true,'请选择是否将本案委托给自动规则')
+  const tree=project.db.topology && validateTopology(project.db.topology)
+  const auto=automaticPhases(tree,governance)
+  need(demo || !auto.length || delegate===true,'当前机构含自动裁定，请确认本案的委托范围')
   if (demo) { title='造桥 · 沙盘演练'; goal=bridgeGoal; inputs=[]; optional=false; knowledge=null }
   const run = { id:uid(), scope:project.scope, mode, governance, title:str(title || goal?.trim().slice(0,32),'案名',80),
     goal:str(goal,'需求',12000), at:now(), phase:'plan', paused:false, version:1, round:0,
     original:null, plan:null, advice:null, accepted:[], approval:null, optional:optional===true, assistant:null,
     attempts:[], results:[], snapshots:[], reviews:[], issues:[], selected:[], decisions:[], blocked:[],
     delivery:null, knowledge:knowledge || null, redesign:redesign || null }
+  if(!isDefault(tree)) {
+    run.topology=tree
+    run.topologyHash=hash(tree)
+    run.passed=[]
+    if(!on(tree,ASSIST)) run.optional=false
+  }
+  if(auto.length && run.topology) need(maxWork>=flowOf(run).teams.length,'委托上限不能少于串行执行组数')
   run.inputs = project.inputFiles(run,inputs)
-  if(governance==='foolish') {
+  if(auto.length) {
     run.mandate={at:run.at, maxWork:integer(maxWork,'委托执行上限',1,20), maxRounds:2, parallel:2,
-      scope:run.scope,run:run.id,mode,subject:hash([run.goal,run.inputs,run.knowledge,run.optional])}
+      scope:run.scope,run:run.id,mode,subject:subjectOf(run),...(run.topology?{auto}:{})}
   }
   project.db.runs.unshift(run)
   event(project.db,run,'新建',demo ? '离线造桥演练' : '原始需求已封入本案')
+  if(run.topology) event(project.db,run,'锁定机构链路',run.topologyHash)
   if(run.mandate) event(project.db,run,demo?'沙盘托管':'仅本案委托',hash(run.mandate))
   return run
 }
 
 export function choose(project, run, selected, current, relay=[], automatic=false) {
   need(run.phase === 'approval' && !run.paused && current === hash(run.original),'原案已变动或不处于选批阶段')
+  need(!automatic || phaseAuto(run),'本案要求本人立项')
   verifyRecords(project,run)
   const plan = revise(run,selected)
   const chain=uniq(list(relay,'建设接力任务'),'建设接力任务')
   need(chain.every(id=>plan.tasks.some(t=>t.id===id && t.role===SPECIAL)),'只可为本案的攻坚任务批准建设接力')
   if(chain.length) {
+    need(canRelay(run.topology),'建设接力须三席执行岗均激活并保留原职责')
     need(run.mode==='native','演练未启用建设接力')
     need(plan.budget>=plan.tasks.length+2*chain.length,'执行上限须为每条建设接力额外预留两次，当前可不勾选')
     run.relay=[...chain]
@@ -64,7 +77,8 @@ export function choose(project, run, selected, current, relay=[], automatic=fals
   const spec = project.fs.put(folder+'approved.md',specification(run))
   const record = decisionRecord(project,folder+'approved.json','approval',{plan:run.plan,original:run.original,advice:run.advice,
     selected,relay:run.relay||[],approval:run.approval,inputs:run.inputs,knowledge:run.knowledge,
-    governance:run.governance||'wise',mandate:run.mandate||null,redesign:run.redesign,spec})
+    governance:run.governance||'wise',mandate:run.mandate||null,redesign:run.redesign,spec,
+    ...(run.topology?{topology:run.topology}:{})})
   run.planRecord = record
   run.phase = 'work'
   event(project.db,run,'立项冻结',run.approval.hash)
@@ -75,7 +89,7 @@ function seal(project, run) {
   const snap = snapshot(project,run)
   run.snapshots.push(snap)
   run.phase = 'review'
-  run.reviewRoles = [INSPECT,AUDIT]
+  run.reviewRoles = activeReviews(run)
   event(project.db,run,'封存',snap.record.sha256)
 }
 function reveal(project,run) {
@@ -97,6 +111,7 @@ function reveal(project,run) {
 }
 export function decide(project,run,action,body,automatic=false) {
   need(run.phase === 'decision' && !run.paused,'当前无法裁定')
+  need(!automatic || phaseAuto(run),'本案要求本人裁定')
   verifyRecords(project,run)
   const snap = checkSnapshot(project,run)
   need(body.snapshot === snap.record.sha256, '所见快照已过期，请重新核对')
@@ -138,7 +153,6 @@ export function decide(project,run,action,body,automatic=false) {
     }
     else {
       seal(project,run)
-      run.reviewRoles = [INSPECT,AUDIT]
     }
   }
   run.decisions.push(record)
@@ -148,7 +162,7 @@ export function decide(project,run,action,body,automatic=false) {
 function checkMandate(run) {
   const m=run.mandate
   need(m && m.scope===run.scope && m.run===run.id && m.mode===run.mode && m.at===run.at &&
-    m.subject===hash([run.goal,run.inputs,run.knowledge,run.optional]) && m.maxRounds===2 && m.parallel===2,
+    m.subject===subjectOf(run) && m.maxRounds===2 && m.parallel===2,
     '委托与当前案件不一致')
   integer(m.maxWork,'委托执行上限',1,20)
   return m
@@ -170,6 +184,7 @@ function applyMandate(p,run) {
     choose(p,run,all,hash(run.original),[],true)
     return
   }
+  if(executionCount(run)>m.maxWork) return stop('执行次数已超过本案自动裁定上限')
   const snapshot=run.snapshots.at(-1).record.sha256
   const open=run.issues.filter(x=>x.open)
   if(open.length) {
@@ -192,13 +207,15 @@ function ticketFor(run,step,seat) {
 
 export function nextSteps(run) {
   let steps = []
-  if (run.phase === 'plan') steps = [{role:ARCH,kind:'plan'}]
-  if (run.phase === 'advice') steps = [{role:COUNSEL,kind:'advice'}]
-  if (run.phase === 'review') steps = reviewSteps.filter(s=>run.reviewRoles.includes(s.role))
+  const flow=flowOf(run)
+  if (run.phase === 'plan') steps = [{slot:flow.plan.at(-1)[0],role:flow.planner,kind:'plan'}]
+  if (run.phase === 'advice' && flow.adviser) steps = [{slot:COUNSEL,role:flow.adviser,kind:'advice'}]
+  if (run.phase === 'review') steps = flow.reviewers.map(slot=>({slot,role:occupant(run.topology,slot),
+    kind:slot===INSPECT?'inspect':'audit'})).filter(s=>run.reviewRoles.includes(s.role))
   if (['work','repair'].includes(run.phase)) {
     const ids = new Set(run.issues.filter(i=>run.selected.includes(i.id)).map(i=>i.task))
     const tasks = run.plan.tasks.filter(t=>run.phase === 'work' || ids.has(t.id))
-    steps = tasks.map(t=>({role:t.role,kind:run.phase,task:t.id, dependencies:t.deps.filter(d=>tasks.some(x=>x.id===d))}))
+    steps = tasks.map(t=>({slot:t.role,role:occupant(run.topology,t.role),kind:run.phase,task:t.id, dependencies:t.deps.filter(d=>tasks.some(x=>x.id===d))}))
   }
   return steps.map(s=>{
     const key = stepKey(run,s)
@@ -239,7 +256,7 @@ export class Engine {
         task.deps.forEach(id=>verifyResult(p,run,id))
       }
     }
-    const mailbox = real ? await this.native.mailbox(p) : null
+    const mailbox = real && seat.source!=='project' ? await this.native.mailbox(p) : null
     const a = makeAttempt(p,run,s,seat,mailbox?.handle || null)
     if (real) a.before = p.inventory()
     run.attempts.push(a)
@@ -288,7 +305,7 @@ export class Engine {
       }
       const result = openResponse(p,a,obs)
       if (a.kind === 'plan') {
-        const plan = planOf(result)
+        const plan = routedPlan(result,run)
         p.put(run,'plan/original.json',pretty(plan))
         run.original = plan
         run.phase = 'advice'
@@ -307,12 +324,12 @@ export class Engine {
       } else {
         frozen(run)
         need(a.snapshot === checkSnapshot(p,run).record.sha256,'审查对象已变化')
-        const report = reviewOf(result,run,a.role)
+        const report = reviewOf(result,run,a.role,a.kind==='inspect'?INSPECT:AUDIT)
         const prior = run.reviews.filter(r=>r.round === a.round)
         need(prior.every(r=>r.role !== a.role && r.bot !== a.bot && r.session !== a.session &&
           r.snapshot === a.snapshot && r.input === a.input && r.rawHash !== hash(result)),
           '两席必须同版、异岗、异会话，不能复用一份意见')
-        run.reviews.push({role:a.role,bot:a.bot,session:a.session,round:a.round,input:a.input,
+        run.reviews.push({role:a.role,kind:a.kind,bot:a.bot,session:a.session,round:a.round,input:a.input,
           snapshot:a.snapshot,rawHash:hash(result),report,record:a.response})
       }
       a.status = 'done'
@@ -370,13 +387,30 @@ export class Engine {
     }
     if (changed) await p.save()
   }
+  async summarize(run) {
+    if(run.assistant) return
+    const p=this.p
+    frozen(run)
+    for(const t of run.plan.tasks) verifyResult(p,run,t.id)
+    if (run.optional && run.mode === 'native' && !p.db.holds[ASSIST]) {
+      run.assistant = {skipped:true, reason:'摘要状态未确认，恢复时不重复请求'}
+      await p.save()
+      try {
+        const seat = (await this.seats(run)).find(r=>r.role === ASSIST)
+        run.assistant = seat?.available ? await this.optional(run,p.db.summaryEffort||null) :
+          {skipped:true,reason:'本地摘要岗位不可用'}
+      } catch { run.assistant = {skipped:true, reason:'本机服务异常'} }
+    } else run.assistant = { skipped:true,reason:'未启用可选摘要或岗位停任' }
+    event(p.db,run,run.assistant.skipped ? '跳过可选摘要' : '本地摘要完成',run.assistant.reason || run.assistant.sourceHash)
+  }
   async advance(run,permit=null) {
     const p = this.p
     need(run.scope === p.scope,'工作区不符')
+    verifyRoute(run)
     await this.reconcile(run)
     if (run.paused || ['stopped','delivered'].includes(run.phase)) return
-    if(run.governance==='foolish') checkMandate(run)
-    if (run.relay?.length && !overdue(run) && ['work','repair'].includes(run.phase)) {
+    if(run.mandate || run.governance==='foolish') checkMandate(run)
+    if (run.relay?.length && canRelay(run.topology) && !overdue(run) && ['work','repair'].includes(run.phase)) {
       for (const s of nextSteps(run).filter(x=>x.status==='failed' && run.relay.includes(x.task))) {
         const a=lastFor(run,s.key)
         if (!quotaExit(a) || executionCount(run)>=run.plan.budget) continue
@@ -422,38 +456,47 @@ export class Engine {
         await p.save()
       }
     }
-    for (let turns=0;turns<40;turns++) {
-      if(run.governance==='foolish' && !run.manualReason && ['approval','decision'].includes(run.phase)) {
+    for (let turns=0;turns<80;turns++) {
+      if(phaseAuto(run) && ['approval','decision'].includes(run.phase)) {
         applyMandate(p,run)
         await p.save()
         if(run.manualReason || run.phase==='delivered') return
         continue
       }
+      if(['approval','decision'].includes(run.phase)) return
       const steps = nextSteps(run)
-      if (!steps.length) return
-      if (steps.every(s=>s.status === 'done')) {
-        if (run.phase === 'review') reveal(p,run)
-        else if (['work','repair'].includes(run.phase)) {
-          frozen(run)
-          if (!run.assistant) {
-            if (run.optional && run.mode === 'native' && !p.db.holds[ASSIST]) {
-              run.assistant = {skipped:true, reason:'摘要状态未确认，恢复时不重复请求'}
-              await p.save()
-              try {
-                const seat = (await this.seats(run)).find(r=>r.role === ASSIST)
-                run.assistant = seat?.available ? await this.optional(run,p.db.summaryEffort||null) :
-                  {skipped:true,reason:'本地摘要岗位不可用'}
-              } catch { run.assistant = {skipped:true, reason:'本机服务异常'} }
-            } else run.assistant = { skipped:true,reason:'未启用可选摘要或岗位停任' }
-            event(p.db,run,run.assistant.skipped ? '跳过可选摘要' : '本地摘要完成',run.assistant.reason || run.assistant.sourceHash)
-          }
-          seal(p,run)
-        } else throw new Error('阶段记录异常')
-        run.blocked = []
+      const move=nextMove(run,steps)
+      if(move.gate) {
+        if(run.tickets?.length || run.blocked.length) {
+          run.tickets=[]
+          run.blocked=[]
+          await p.save()
+        }
+        return
+      }
+      if(move.summary) {
+        await this.summarize(run)
         await p.save()
         continue
       }
-      const available = steps.filter(s=>['new','handoff'].includes(s.status) && !s.waiting.length)
+      if(move.complete || (steps.length && steps.every(s=>s.status === 'done'))) {
+        if (run.phase === 'advice' && !steps.length) {
+          run.advice={summary:'本案未启用轻审。',items:[]}
+          run.phase='approval'
+          event(p.db,run,'跳过轻审','机构设置未激活轻审岗')
+        } else if (run.phase === 'review') reveal(p,run)
+        else if (['work','repair'].includes(run.phase)) {
+          frozen(run)
+          if (!run.topology) await this.summarize(run)
+          else if(!on(run.topology,ASSIST)) run.assistant={skipped:true,reason:'机构设置未激活本地摘要'}
+          seal(p,run)
+        } else throw new Error('阶段记录异常')
+        run.blocked = []
+        run.tickets=[]
+        await p.save()
+        continue
+      }
+      const available = move.batch.filter(s=>['new','handoff'].includes(s.status) && !s.waiting.length)
       const limit = ['work','repair'].includes(run.phase) ? run.plan.parallel : 2
       const capacity = limit - run.attempts.filter(openAttempt).length
       if (!available.length || capacity <= 0) {

@@ -6,9 +6,12 @@ import { Native, gateway } from './orca.mjs'
 import { examView, openExam, submitPapers, markPapers, reserve, registry, verifyExam, performance, evaluate, dimensions, weights } from './personnel.mjs'
 import { archive, citation, search, addReference, verifyArticle } from './library.mjs'
 import { validAvatar, summaryModel } from './identity.mjs'
+import { saveBot, adoptNative } from './project-bots.mjs'
+import { standard, validateTopology, isDefault } from './topology.mjs'
+import { phaseAuto, nextMove, passGate, verifyRoute, subjectOf } from './routing.mjs'
 
 const workOps = ['advance','approve','pause','resume','stop','redesign','repair','recheck','deliver',
-  'handoff','archive','verify','preview','history','assess','extend','permit','takeControl','reveal','folder','summary']
+  'handoff','archive','verify','preview','history','assess','extend','permit','takeControl','reveal','folder','summary','passGate']
 const single = (a,id,label) => { const value=a.find(x=>x.id===id); need(value,'找不到' + label); return value }
 export async function context(host) {
   const [current, listing] = await Promise.all([host.host.call('workspace.readContext'),host.host.call('workspace.list')])
@@ -22,12 +25,14 @@ export async function context(host) {
 function attemptView(a,conceal) {
   const { id, kind, task, role, status, at, agent, model, messageId, requestId, session, bot, ended,
     reason, detail, snapshot, checkpoint, late, exit, notSent } = a
-  return {id,kind,task,role,status,at,agent,model,effort:a.effort||null,messageId,requestId,session,bot,ended,reason,
+  return {id,kind,task,role,status,at,agent,model,effort:a.effort||null,transport:a.transport,messageId,requestId,session,bot,ended,reason,
     detail:conceal && ['inspect','audit'].includes(kind) ? undefined : detail,
     observationError:a.observationError,relayError:a.relayError,snapshot,checkpoint,late,exit,notSent}
 }
 export function caseView(run) {
   if (!run) return null
+  verifyRoute(run)
+  const steps=nextSteps(run)
   const concealed = run.phase==='review' || run.phase==='stopped'
   const visible = run.reviews.filter(r=>r.round!==run.round || !concealed)
   const results = run.results.map(r=>({task:r.task,outputs:r.outputs.map(({path,sha256,bytes,checks,inherited})=>({path,sha256,bytes,checks,inherited})),
@@ -37,16 +42,19 @@ export function caseView(run) {
     governance:run.governance||'wise',mandate:run.mandate,tickets:run.tickets||[],manualReason:run.manualReason,
     round:run.round,version:run.version,blocked:run.blocked,inputs:run.inputs,knowledge:run.knowledge,due:run.due,overdue:overdue(run),
     plan:run.plan || run.original, originalHash:run.original ? hash(run.original) : null, advice:run.advice,
-    accepted:run.accepted,approval:run.approval,relay:run.relay||[],selected:run.selected,steps:nextSteps(run),
+    accepted:run.accepted,approval:run.approval,relay:run.relay||[],selected:run.selected,steps,
+    topology:run.topology||null,gate:nextMove(run,steps).gate||null,passed:run.passed||[],auto:phaseAuto(run),
     results,assistant:run.assistant,issues:run.issues,escalated:run.escalated,delivery:run.delivery,
     latest:run.snapshots.at(-1)?.record,decisions:run.decisions.slice(-10),reviews:visible.slice(-4),
     attempts:run.attempts.slice(-100).map(a=>attemptView(a,concealed && a.round===run.round)),
     hasPending:run.attempts.some(openAttempt), pendingCount:run.attempts.filter(openAttempt).length }
 }
 function summary(p) {
+  const topology=validateTopology(p.db.topology||standard())
   return { scope:p.scope,name:p.name,revision:p.db.rev,root:p.fs.root,home:p.home,
+    topology,topologyHash:hash(topology),
     runs:p.db.runs.map(r=>({id:r.id,title:r.title,mode:r.mode,governance:r.governance||'wise',phase:r.phase,paused:r.paused,at:r.at,
-      background:background(r),
+      background:background(r),intervention:!!(r.topology && nextMove(r,nextSteps(r)).gate),
       pending:r.attempts.filter(openAttempt).length,round:r.round})),
     archive:p.db.archive.map(({id,title,source,mode,run,at})=>({id,title,source,mode,run,at})),
     exams:p.db.exams.map(({id,title,role,phase,stage})=>({id,title,role,phase,stage})),
@@ -80,9 +88,12 @@ async function recover(p,code) {
 export function background(r) {
   if(r.mode!=='native' || r.paused || ['stopped','delivered'].includes(r.phase)) return false
   if(r.attempts.some(openAttempt)) return true
-  if(['approval','decision'].includes(r.phase)) return r.governance==='foolish' && !r.manualReason
+  if(['approval','decision'].includes(r.phase)) return phaseAuto(r)
   if(overdue(r) || r.blocked.length || r.tickets?.length) return false
-  const steps=nextSteps(r)
+  const move=nextMove(r,nextSteps(r))
+  if(move.gate) return false
+  if(move.complete || move.summary) return true
+  const steps=move.batch
   return steps.length>0 && (steps.every(x=>x.status==='done') ||
     steps.some(x=>['new','handoff'].includes(x.status) && !x.waiting.length))
 }
@@ -240,8 +251,22 @@ export class Service {
       exact(body,['op','scope','revision','mode','goal','title','inputs','optional','ref','governance','delegate','maxWork'],'新任务')
       run = create(p,{...body, knowledge:citation(p,body.ref)})
       advance = true
+    } else if(op==='topology') {
+      exact(body,['op','scope','revision','topology','previous'],'机构设置')
+      need(body.previous===hash(db.topology||standard()),'机构设置已在其他窗口变化，请重新读取')
+      const next=validateTopology(body.topology)
+      if(hash(next)===body.previous) save=false
+      else {
+        if(isDefault(next)) delete db.topology
+        else db.topology=next
+        event(db,null,isDefault(next)?'恢复默认机构':'保存机构链路',hash(next))
+      }
+    } else if(op==='passGate') {
+      verifyRecords(p,run)
+      passGate(p,run,nextSteps(run),body.gate,body.note)
+      advance=true
     } else if (op==='approve') {
-      need(run.governance!=='foolish'||run.manualReason,'自动规则仍在处理此案')
+      need(!phaseAuto(run),'自动规则仍在处理此案')
       choose(p,run,body.selected,body.original,body.relay)
       advance=true
     } else if(op==='permit') {
@@ -250,7 +275,7 @@ export class Service {
       await engine.advance(run,body.ticket)
       save=false
     } else if(op==='takeControl') {
-      need(run.governance==='foolish' && !run.manualReason && !['stopped','delivered'].includes(run.phase),'没有正在执行的本案委托')
+      need(run.mandate && !run.manualReason && !['stopped','delivered'].includes(run.phase),'没有正在执行的本案委托')
       run.manualReason='本人已接管后续裁定'
       event(db,run,'撤回委托',run.manualReason)
     } else if (op==='advance') {
@@ -280,15 +305,19 @@ export class Service {
         event(db,run,'终止新派工',replanning?'退回重拟':'保存在途及历史证据')
         if (replanning) {
           const previous = run
-          run=create(p,{goal:previous.goal,mode:previous.mode,title:previous.title.slice(0,70)+' · 重拟',
+          run=create(p,{goal:previous.goal,mode:previous.mode,title:previous.title.slice(0,70)+' · 重拟',delegate:true,
             governance:previous.governance==='sage'?'sage':'wise',optional:previous.optional,knowledge:previous.knowledge,
             redesign:{prior:previous.id,note:str(body.note,'重拟要求',2000)}})
           run.inputs=previous.inputs.map(f=>({path:f.path,...p.copy(f,p.dir(run)+'/inputs/'+f.path)}))
+          if(run.mandate) {
+            run.mandate.subject=subjectOf(run)
+            run.manualReason='重拟案保留本人立项和交付裁定'
+          }
           advance=true
         }
       }
     } else if (['repair','recheck','deliver'].includes(op)) {
-      need(run.governance!=='foolish'||run.manualReason,'自动规则仍在处理此案')
+      need(!phaseAuto(run),'自动规则仍在处理此案')
       decide(p,run,op,body)
       advance=op!=='deliver'
     } else if (op==='archive') {
@@ -298,6 +327,11 @@ export class Service {
       save=db.archive.length!==old
     } else if (op==='reference') {
       addReference(p,body)
+    } else if(op==='register') {
+      exact(body,['op','scope','revision','role','bot','previousPin','agent','model','effort','expected'],'项目 Bot 设置')
+      await saveBot(this.native,db,body)
+    } else if(op==='adopt') {
+      await adoptNative(this.native,db,body)
     } else if(op==='summaryEffort') {
       const seat=(await this.native.roster(db)).find(s=>s.role===ASSIST)
       need(seat?.available && body.role===ASSIST && seat.id===body.bot,'本地摘要岗位已变化，请刷新')

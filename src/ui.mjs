@@ -1,4 +1,5 @@
 import { modelName, effortName } from './identity.mjs'
+import { isDefault, automaticPhases, describe, sequence, canRelay, occupant, on, ASSIST } from './topology.mjs'
 // Tagged templates escape all untrusted text, including model output, names and paths.
 class Markup { constructor(value) { this.value=value } }
 export function encode(v) {
@@ -11,6 +12,11 @@ export function html(parts,...args) {
   return new Markup(parts.map((p,i)=>p+encode(args[i])).join(''))
 }
 const paths = {
+  organization:'M8 3h8v5H8zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-4h12v4',
+  undo:'M3 10h12a5 5 0 0 1 0 10H9M9 4l-6 6 6 6',
+  grip:'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',
+  user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
+  power:'M12 3v9M6 6a9 9 0 1 0 12 0',
   home:'M4 5h16v15H4ZM8 3v4m8-4v4M8 11h8m-8 4h5',
   people:'M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7m1 3a5 5 0 0 1 4 5',
   chart:'M4 20V4m0 16h17M9 16v-4m5 4V6m5 10V9',
@@ -49,21 +55,21 @@ export const phaseLabel = {plan:'中书拟案',advice:'门下轻审',approval:'�
 export const kindLabel = {plan:'拟案',advice:'轻审',work:'执行',repair:'整改',inspect:'验收',audit:'重点审计'}
 export const names = {Architect:'拟案',Counselor:'轻审',Engineer:'工程',Researcher:'考据',Specialist:'攻坚',Dispatcher:'本地摘要',Inspector:'全面验收',Auditor:'重点审计'}
 export const role = id=>names[id?.replace('TIANSHU-','')] || id
-const status = r=>r.paused ? flag('已暂停','warn') : flag(phaseLabel[r.phase],
+const status = r=>r.paused ? flag('已暂停','warn') : r.gate||r.intervention?flag('待介入','warn'):flag(phaseLabel[r.phase],
   ['approval','decision'].includes(r.phase)?'warn':r.phase==='delivered'?'good':r.phase==='stopped'?'':'accent')
 const article = (title,text)=>html`<details class="box"><summary>${title}</summary><p class="wrap">${text}</p></details>`
-const tabs = [['home','案牍','home'],['roles','八岗','people'],['stats','考课','chart'],['exams','科举','exam'],['library','典藏','library']]
+const tabs = [['home','案牍','home'],['roles','八岗','people'],['organization','机构','organization'],['stats','考课','chart'],['exams','科举','exam'],['library','典藏','library']]
 const modes = {
   wise:['明君','两道裁定','mingjun','先批方案，再验成果','提交拟案'],
   foolish:['昏君','只管许愿','hunjun','本案委托，保留双审','委托执行'],
   sage:['圣人','逐项奏请','shengren','每次派工由你允行','建立案卷']
 }
 const modeName=id=>(modes[id]||modes.wise)[0]
-function modePicker(style) {
+function modePicker(style,custom) {
   return html`<div class="modes" role="group" aria-label="三等治道">
     ${Object.entries(modes).map(([key,[name,tip,image]])=>html`<button type="button" data-act="mode" data-id="${key}" aria-pressed="${key===style?'true':'false'}">
       <span class="ruler"><img src="../assets/emperor_${image}.png" alt=""></span>
-      <span><strong>${name}</strong><small>${tip}</small></span></button>`)}
+      <span><strong>${name}</strong><small>${custom&&key==='wise'?'按图介入':tip}</small></span></button>`)}
   </div>`
 }
 export function banner(s) {
@@ -71,7 +77,7 @@ export function banner(s) {
   <div class="project" title="${s?.root}">${icon('folder',14)} <span>${s?.name||'本机工作区'}</span></div></div>
   <div class="actions">${ib('refresh','刷新当前工作区','refresh')}${ib('help','使用说明','help')}</div>`
 }
-export const navigation = tab=>tabs.map(([key,label,ico])=>html`<button class="tab" data-act="tab" data-id="${key}" aria-current="${tab===key?'page':'false'}">${icon(ico,17)}${label}</button>`)
+export const navigation = tab=>tabs.map(([key,label,ico])=>html`<button class="tab" data-act="tab" data-id="${key}" title="${key==='organization'?'机构设置':label}" aria-current="${tab===key?'page':'false'}">${icon(ico,17)}${label}</button>`)
 export function home(s,ui) {
   const pending = s.runs.filter(active)
   const ready = ui.seats?.filter(x=>x.available).length
@@ -79,21 +85,28 @@ export function home(s,ui) {
     btn('refreshSeats','核对名册','link','refresh')
   const filter = ui.filter || 'all'
   const style=ui.governance||'wise'
+  const custom=!isDefault(s.topology)
+  const auto=automaticPhases(s.topology,style)
+  const delegated=auto.map(x=>x==='approval'?'立项':'交付').join('、')
   const shown = s.runs.filter(r=>filter==='all' || (filter==='open'?active(r):r.mode===filter))
   return html`${header('新建任务','',scope)}
-  ${modePicker(style)}
+  ${modePicker(style,custom)}
+  ${custom && html`<section class="org-preview"><div class="line"><b>本案链路</b>${btn('tab','机构设置','link','organization','organization')}</div>
+    <small>${describe(s.topology,style)}</small>
+    ${!sequence(s.topology).reviewers.length && html`<small class="warn-text">未启用独立审查</small>`}</section>`}
   <section class="composer">
     <textarea id="goal" maxlength="12000" rows="4" aria-label="任务需求" placeholder="描述目标、要交付的成果和验收条件…">${ui.draft||''}</textarea>
     ${ui.ref && html`<div class="cite">${icon('library')}<span>${ui.ref.title} · 第 ${ui.ref.line} 行</span>${ib('uncite','移除引用','close')}</div>`}
     <details id="inputDetails" ${ui.inputs?'open':''}><summary>${icon('plus',14)} 输入文件及本地摘要</summary>
       ${area('inputs','工作区相对路径，每行一个','如 docs/说明.md',ui.inputs||'',2)}
-      ${checked('optional','yes','启用本机 Qwen 整理成果索引','忙碌或离线时跳过，不转发给其他模型。',ui.optional)}
+      ${on(s.topology,ASSIST)?checked('optional','yes','启用本机 Qwen 整理成果索引','忙碌或离线时跳过，不转发给其他模型。',ui.optional):
+        html`<small>本机摘要已在机构设置中停用。</small>`}
     </details>
-    ${style==='foolish' && html`<div class="mandate">
+    ${auto.length>0 && html`<div class="mandate">
       <label class="line">执行次数上限（含整改）<input id="maxWork" type="number" min="1" max="20" value="${ui.maxWork??8}"></label>
-      <small>仅本案。另计拟案、轻审和最多三次双审。自动采纳建议、整改与交付。超额、凭证不全或仍有争议时停下，不自动入藏。</small>
+      <small>本案自动处理${delegated}。${auto.includes('approval')?'立项时采纳全部建议。':''}${auto.includes('decision')?'交付前最多两轮整改。':''}拟案、轻审和审查另计。超额、争议或成果受限时转人工。</small>
     </div>`}
-    <div class="composer-foot"><span class="muted">${icon('shield',14)} ${modes[style][3]}</span>${btn('new',modes[style][4],'primary','send')}</div>
+    <div class="composer-foot"><span class="muted">${icon('shield',14)} ${custom?auto.length?'委托'+delegated:'按机构图派工':modes[style][3]}</span>${btn('new',custom&&auto.length?'按图委托':modes[style][4],'primary','send')}</div>
   </section>
   <button class="rehearse" data-act="practice"><span class="seal">演</span><span><strong>朕要一座桥</strong><small>${modeName(style)}模式 · 离线演练，不调用模型</small></span>${icon('right',17)}</button>
   ${section('案卷',html`<select id="filter" aria-label="筛选案卷" class="bare">${[['all','全部 · '+s.runs.length],['open','进行中 · '+pending.length],['native','原生任务'],['practice','演练']].map(([key,name])=>html`<option value="${key}" ${filter===key?'selected':''}>${name}</option>`)}</select>`)}
@@ -103,6 +116,9 @@ export function home(s,ui) {
   <div class="hint">${icon('shield')}<span>原生任务使用本机 Orca 的在任 Bot，可能消耗订阅额度。成果先存入本案目录。</span></div>`
 }
 function track(r) {
+  if(r.topology) return html`<details class="box"><summary>本案机构链路 · 已锁定</summary>
+    <p>${describe(r.topology,r.governance)}</p>
+    ${r.passed?.map(g=>html`<small>${date(g.at)} · ${g.where}已放行　${g.note}</small>`)}</details>`
   const index = ({plan:0,advice:1,approval:2,work:3,repair:3,review:5,decision:6,delivered:7})[r.phase]
   if(index==null) return ''
   return html`<ol class="track" aria-label="七步进度">${['拟案','轻审','立项',r.phase==='repair'?'整改':'执行','封存','双审','裁定'].map((n,i)=>html`<li class="${i<index?'past':i===index?'current':''}"><i>${i<index?icon('check',12):i+1}</i>${n}</li>`)}</ol>`
@@ -148,7 +164,7 @@ export function dependencyMap(r) {
           <title>${t.id} · ${t.job}</title>
           <rect width="104" height="44" rx="7"/>
           <text x="52" y="18">${t.id.length<13?t.id:t.id.slice(0,10)+'…'}</text>
-          <text x="52" y="34">${role(step?.role||t.role)}${done?' · 已验':live?' · 在途':''}</text>
+          <text x="52" y="34">${role(step?.role||occupant(r.topology,t.role))}${done?' · 已验':live?' · 在途':''}</text>
         </g>`
       })}
     </svg></div></details>`
@@ -160,7 +176,7 @@ function planCard(r) {
   <div class="box list">${tasks.map(t=>{
     const done = r.results.find(x=>x.task===t.id)
     const step = r.steps.find(x=>x.task===t.id)
-    return html`<details class="task"><summary><span class="line"><strong>${t.id} · ${role(t.role)}</strong>
+    return html`<details class="task"><summary><span class="line"><strong>${t.id} · ${role(step?.role||occupant(r.topology,t.role))}</strong>
       ${step?.waiting.length ? flag('等待依赖') : step?.status==='sent' ? flag('在途','accent') : done ? flag('已核验','good') : flag(t.difficulty)}</span>
       <small>${t.deps.length?'依赖 '+t.deps.join('、'):'可独立执行'} → ${t.files.map(x=>x.path).join('、')}</small></summary>
       <p class="wrap">${t.job}</p><b>验收条件</b><p class="wrap">${t.accept}</p>
@@ -168,19 +184,20 @@ function planCard(r) {
   })}</div>`
 }
 function approvalCard(r) {
-  const eligible=r.mode==='native' ? r.plan.tasks.filter(t=>t.role==='TIANSHU-Specialist') : []
-  return html`<section class="box gate"><h3>选择门下意见</h3>
+  const eligible=r.mode==='native' && canRelay(r.topology) ? r.plan.tasks.filter(t=>t.role==='TIANSHU-Specialist') : []
+  return html`<section class="box gate"><h3>${sequence(r.topology).adviser?'选择门下意见':'核对立项方案'}</h3>
     <p>${r.advice.summary}</p>
     ${r.advice.items.map(x=>checked('lr',x.id,x.id+' · '+x.task+'　'+x.reason,'追加验收条件　'+x.add))}
     ${eligible.length>0&&html`<h3>建设接力（可选）</h3>
       <p>仅在订阅耗尽、旧会话确认退出后，按攻坚 → 考据 → 工程接力。每项需预留两次执行。审查岗不参与。</p>
       ${eligible.map(x=>checked('relay',x.id,'准许 '+x.id+' 按建设顺位接力'))}`}
     <div class="buttons">${btn('approve','批准立项','primary','check')}${btn('redesign','退回重拟')}</div>
-    <small>勾选项将追加到对应任务。留空即批准原案并开始执行。</small>
+    <small>${r.advice.items.length?'勾选项将追加到对应任务。留空即批准原案并开始执行。':'批准后将按任务书与当前链路执行。'}</small>
   </section>`
 }
 function reviewCards(r) {
-  return html`${section(r.round?'第 '+r.round+' 轮复验':'双审意见',flag('同版分席','good'))}
+  const count=sequence(r.topology).reviewers.length
+  return html`${section(r.round?'第 '+r.round+' 轮复验':count===2?'双审意见':'审查意见',count?flag(count===2?'同版分席':'单席审查','good'):flag('未启用独立审查','warn'))}
   ${r.reviews.filter(x=>x.round===r.round).map(x=>html`<section class="box">
        <div class="line"><b>${role(x.role)}</b><code>${short(x.session)}</code></div>
        <p class="wrap">${x.report.summary}</p>
@@ -211,7 +228,7 @@ export function runView(s) {
   const archived=s.archive.some(x=>x.run===r.id)
   const live=active(r)
   const acting=live&&!r.paused
-  const busy=acting&&!['approval','decision'].includes(r.phase)
+  const busy=acting&&!r.gate&&!['approval','decision'].includes(r.phase)
   const shown=r.attempts.filter(x=>x.observationError||['failed','uncertain','claimed'].includes(x.status))
   const limited = r.issues.some(i=>i.open) || r.results.some(x=>x.limitations.length || x.tests.some(t=>t.result==='未测'))
   return html`<div class="line top">${btn('home','全部案卷','link','back')}<div class="actions">${status(r)}${ib('history','查看完整记录','clock')}</div></div>
@@ -219,15 +236,19 @@ export function runView(s) {
     ${track(r)}
     ${r.mandate && html`<section class="box"><div class="line"><strong>${r.manualReason?'已转本人处理':'本案委托'}</strong>
       ${live&&!r.manualReason&&btn('takeControl','接管裁定','link','pin')}</div>
-      <small>${r.manualReason||('最多执行 '+r.mandate.maxWork+' 次，双审后最多两轮整改。')}
+      <small>${r.manualReason||('委托上限 '+r.mandate.maxWork+' 次，审查后最多两轮自动整改。')}
       ${r.approval && ' · 立项由'+r.approval.actor+'处理'}${r.delivery&&' · 交付由'+r.decisions.at(-1).actor+'处理'}</small></section>`}
     ${article('原始需求',r.goal+(r.inputs.length?'\n\n输入　'+r.inputs.map(f=>f.path).join('、'):'')+(r.knowledge?'\n\n引用　'+r.knowledge.title:''))}
     ${r.paused&&html`<p class="alert">已暂停新派工。在途会话不会被强行关闭，恢复时先核对回执。</p>`}
+    ${acting&&r.gate&&html`<section class="box gate"><div class="line"><h3>${r.gate.label}</h3>${flag(r.gate.where,'warn')}</div>
+      <p>已暂停新派工。可查看下方案卷，放行后按当前链路继续。</p>
+      ${area('gateNote','介入记录（可选）','仅记入本案，不发送给 Bot','',2)}
+      <div class="buttons">${btn('passGate','放行并继续','primary','play',r.gate.id)}</div></section>`}
     ${acting && r.phase==='repair' && html`<section class="box">
       <div class="line"><span>${r.overdue?'已超期，暂停新派工':r.due?'截止 '+date(r.due):'未设整改期限'}</span>${btn('extendForm','调整期限','link','clock')}</div></section>`}
     ${busy && html`<section class="box"><div class="line"><strong>${phaseLabel[r.phase]}</strong>${btn('advance','核对进度','link','refresh')}</div>
        <p>${r.pendingCount ? r.pendingCount+' 项在途，本工作区内自动核对。' : r.tickets?.length?'请选择本次允行的动作。':'确认岗位状态后可继续推进。'}</p>
-       ${r.phase==='review' && html`<small>两席回执齐全前，审查意见保持隐藏。</small>`}
+       ${r.phase==='review' && html`<small>本轮全部回执齐全前，审查意见保持隐藏。</small>`}
        ${r.steps.map(x=>html`<small>${role(x.role)} ${x.task} · ${x.waiting.length?'等待 '+x.waiting.join('、'):taskState(x.status)}</small>`)}
        ${r.blocked.map(b=>html`<div class="line alert"><span>${role(b.role)} · ${b.reason}</span>${btn('tab','查看八岗','link','','roles')}</div>`)}
      </section>`}
@@ -249,10 +270,10 @@ export function runView(s) {
       ${archived ? flag('已入藏','good') : btn('archive','授权入藏','primary','library')}${btn('history','查看记录','', 'clock')}</div></section>`}
     ${r.latest && digest('快照 SHA-256',r.latest.sha256)}
     ${r.phase==='approval' && r.plan && planCard(r)}
-    ${r.phase==='approval' && acting && approvalCard(r)}
+    ${r.phase==='approval' && acting && !r.auto && approvalCard(r)}
     ${['decision','delivered'].includes(r.phase)&&reviewCards(r)}
     ${r.results.length>0 && results(r)}
-    ${r.phase==='decision' && acting && html`<section class="box gate"><h3>裁定交付</h3>
+    ${r.phase==='decision' && acting && !r.auto && html`<section class="box gate"><h3>裁定交付</h3>
       ${limited && checked('acceptLimits','yes','接受已列明的限制与未决事项')}
       ${area('decisionNote','裁定说明（可选）','记录本次交付边界','',2)}
       <div class="buttons">${btn('deliver','确认交付','primary','check')}${btn('redesign','退回重拟')}</div></section>`}

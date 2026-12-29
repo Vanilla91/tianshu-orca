@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { describe } from './topology.mjs'
+import { verifyRoute } from './routing.mjs'
 import { digest, hash, need, publicPath, relative, verifyLog, pretty, uid, now, str, list, uniq, canExecute, frozen, confirmedExit } from './contracts.mjs'
 
 const MiB = 1024 * 1024
@@ -310,6 +312,7 @@ export function snapshot(project, run) {
   const manifest = { schema:1, project:run.scope, run:run.id, mode:run.mode, approval:run.approval.hash,
     round:run.round, selected:run.selected, inputs:run.inputs.map(({path,bytes,sha256})=>({path,bytes,sha256})),
     ...(run.governance?{governance:run.governance,approvedBy:run.approval.actor}:{}),
+    ...(run.topology?{topology:run.topology,topologyHash:run.topologyHash}:{}),
     ...(run.knowledge?{citation:run.knowledge}:{}),
     plan:run.plan, files, evidence:run.results.map(r=>({task:r.task,sha256:r.record.sha256,report:r.report})) }
   const record = project.put(run,'sealed/' + run.round + '/manifest.json',pretty(manifest))
@@ -334,6 +337,7 @@ export function deliver(project,run,decision) {
   need(hash(project.fs.tree(dest + '/files', 1600)) === hash(snap.files.map(f=>f.path).sort()),'交付文件集合有异')
   project.copy(snap.record,dest + '/manifest.json')
   const record = decisionRecord(project,dest+'/decision.json','decision',{ decision, approval:run.approval,
+    ...(run.topology?{topologyHash:run.topologyHash,interventions:run.passed}:{}),
     reviews:run.reviews, issues:run.issues, snapshot:snap.record.sha256 })
   const summary = project.fs.put(dest+'/交付说明.txt',deliverySummary(run,snap,decision))
   return { dest, record, summary, snapshot:snap.record.sha256 }
@@ -343,6 +347,8 @@ function deliverySummary(run,snap,decision) {
   const lines=['天枢  /  '+run.title,'',
     (run.mode==='practice'?'沙盘演练 · 模拟回执':'原生任务')+'  |  '+decision.actor+'  |  '+decision.at,
     '案卷  '+run.id,'工作区  '+run.scope,'立项  '+run.approval.hash,'快照  '+snap.record.sha256,
+    ...(run.topology?['机构链路  '+describe(run.topology,run.governance),
+      ...run.passed.map(g=>'用户介入  '+g.where+' · '+g.at+'  '+g.note)]:[]),
     '完整清单见 manifest.json，裁定与各轮独立意见见 decision.json。','',
     '一  需求',run.goal,
     ...(run.knowledge?['引用  '+run.knowledge.title+' · '+run.knowledge.source+' · 第 '+run.knowledge.line+' 行']:[]),
@@ -359,10 +365,12 @@ function deliverySummary(run,snap,decision) {
     for(const item of r.report.sources) lines.push('出处  '+item)
     for(const item of r.report.limitations) lines.push('限制  '+item)
   }
-  lines.push('','三  双审与裁定')
+  const count=run.reviews.filter(x=>x.round===run.round).length
+  lines.push('',count===2?'三  双审与裁定':'三  审查与裁定')
+  if(!count) lines.push('本案未启用独立审查。')
   for(const item of run.reviews.filter(x=>x.round===run.round))
     lines.push(item.role+'  /  '+item.report.summary)
-  if(!run.issues.length) lines.push('双审没有列出编号问题。')
+  if(count && !run.issues.length) lines.push((count===2?'双审':'单席审查')+'没有列出编号问题。')
   for(const item of run.issues) lines.push(item.id+'  '+(item.open?'未解决':'已通过')+' · '+item.text+
     '  /  整改 '+item.rounds+' 轮', '依据  '+item.evidence)
   if(decision.acceptLimits) lines.push('本次交付记录了对上述限制的接受。')
@@ -385,6 +393,7 @@ export function decisionRecord(p,file,key,doc) {
 }
 
 export function verifyRecords(p,run) {
+  verifyRoute(run)
   for (const f of run.inputs) p.fs.checked(f)
   if (run.original) {
     const path=p.dir(run)+'/plan/original.json'
@@ -395,6 +404,7 @@ export function verifyRecords(p,run) {
     const signed=JSON.parse(p.fs.checked(run.planRecord))
     p.fs.checked(signed.spec)
     need(signed.approval.hash===run.approval.hash && hash(signed.plan)===hash(run.plan),'立项记录不一致')
+    if(run.topology) need(hash(signed.topology)===run.topologyHash,'立项时的机构链路不一致')
   }
   for (const a of run.attempts) {
     if (a.status!=='done') continue

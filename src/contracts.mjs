@@ -1,18 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 
-export const offices = [
-  ['Architect', '中书省', '拟案'],
-  ['Counselor', '门下省', '轻审'],
-  ['Engineer', '尚书省', '工程'],
-  ['Researcher', '尚书省', '考据'],
-  ['Specialist', '尚书省', '攻坚'],
-  ['Dispatcher', '尚书省', '本地摘要'],
-  ['Inspector', '御史台', '全面验收'],
-  ['Auditor', '御史台', '重点审计']
-].map(([role, office, title]) => ({ role: 'TIANSHU-' + role, office, title }))
-
-export const [ARCH, COUNSEL, ENG, RESEARCH, SPECIAL, ASSIST, INSPECT, AUDIT] = offices.map(x => x.role)
-export const workers = [ENG, RESEARCH, SPECIAL]
+import { offices, ARCH, COUNSEL, ENG, RESEARCH, SPECIAL, ASSIST, INSPECT, AUDIT, workers, occupant, canRelay, describe } from './topology.mjs'
+export { offices, ARCH, COUNSEL, ENG, RESEARCH, SPECIAL, ASSIST, INSPECT, AUDIT, workers }
 export const constructionRelay = [SPECIAL,RESEARCH,ENG]
 export const confirmedExit = value=>['success','failure','cancellation','cancelled'].includes(value)
 export const quotaExit = a=>a.reason==='quota' &&
@@ -145,9 +134,9 @@ export function revise(run, selected) {
   return planOf(plan,true)
 }
 
-export function reviewOf(v, run, role) {
+export function reviewOf(v, run, role, duty=role) {
   exact(v, ['summary', 'findings', 'rechecked'], '独立审查')
-  const prefix = role === INSPECT ? 'INS-' : 'AUD-'
+  const prefix = duty === INSPECT ? 'INS-' : 'AUD-'
   const existing = run.issues.filter(x => x.id.startsWith(prefix)).length
   const findings = list(v.findings, '意见', 20).map((x, i) => {
     exact(x, ['task', 'severity', 'text', 'evidence'], '编号意见')
@@ -199,12 +188,14 @@ export function approvalFor(run) {
     ...(run.knowledge ? {knowledge:run.knowledge} : {}),
     ...(run.redesign ? {redesign:run.redesign} : {}),
     ...(run.governance ? {governance:run.governance,mandate:run.mandate ?? null} : {}),
+    ...(run.topology ? {topology:run.topology} : {}),
     ...(run.relay?.length ? {relay:run.relay,order:constructionRelay} : {}),
     plan:planOf(run.plan,true), version:run.version, optional:run.optional })
 }
 export function canExecute(run,task,role,via=null) {
-  if(!task || !workers.includes(role)) return false
-  if(task.role===role) return true
+  if(!task || !workers.includes(task.role) || run.topology?.off.includes(role)) return false
+  if(occupant(run.topology,task.role)===role) return true
+  if(!canRelay(run.topology) || !workers.includes(role)) return false
   if(task.role!==SPECIAL || !run.relay?.includes(task.id) || !via) return false
   const prior=run.attempts.find(x=>x.id===via.previous)
   return !!(prior && prior.task===task.id && prior.status==='handoff' && prior.handoff?.nextRole===role &&
@@ -217,7 +208,7 @@ export function frozen(run) {
 }
 export function actorFor(run,automatic=false) {
   if (automatic) {
-    need(run.governance==='foolish' && run.mandate,'本案未委托自动处理')
+    need(run.mandate && (run.governance==='foolish'||run.topology && run.mandate.auto?.length),'本案未委托自动处理')
     return run.mode==='practice' ? '沙盘自动规则' : '本案委托规则'
   }
   return run.mode==='practice' ? '演练' : '面板用户'
@@ -225,15 +216,16 @@ export function actorFor(run,automatic=false) {
 export function specification(run) {
   const plan = run.plan
   return ['# ' + run.title, '',run.goal,'','版本 ' + run.version + ' · 并发 ' + plan.parallel + ' · 执行上限 ' + plan.budget,
-    '运行方式　'+({wise:'明君 · 两道裁定',foolish:'昏君 · 本案委托',sage:'圣人 · 逐项允行'}[run.governance||'wise']),
+    '运行方式　'+({wise:run.topology?'明君 · 按图介入':'明君 · 两道裁定',foolish:'昏君 · 本案委托',sage:'圣人 · 逐项允行'}[run.governance||'wise']),
+    ...(run.topology?['机构链路　'+describe(run.topology,run.governance)]:[]),
     '立项人　'+run.approval.actor,
     ...(run.relay?.length?['建设接力　'+run.relay.join('、')+' · 仅订阅耗尽且核准退出时，攻坚 → 考据 → 工程']:[]),
     ...(run.accepted.length ? ['','## 选批差异',...run.advice.items.filter(x=>run.accepted.includes(x.id))
       .map(x=>'- '+x.id+' · '+x.task+' 追加验收条件　'+x.add)] : []),
-    ...plan.tasks.flatMap(t => ['', '## ' + t.id + ' · ' + t.role, t.job, '',
+    ...plan.tasks.flatMap(t => ['', '## ' + t.id + ' · ' + occupant(run.topology,t.role), t.job, '',
       '依赖　' + (t.deps.join('、') || '无'), '成果　' + t.files.map(x=>x.path).join('、'), '验收　' + t.accept]),
     '', '## 依赖图', '', '```mermaid', 'flowchart TD',
-    ...plan.tasks.map((t,i) => '  N' + i + '["' + t.id + ' · ' + roleName(t.role) + '"]'),
+    ...plan.tasks.map((t,i) => '  N' + i + '["' + t.id + ' · ' + roleName(occupant(run.topology,t.role)) + '"]'),
     ...plan.tasks.flatMap((t,i) => t.deps.map(d => '  N' + plan.tasks.findIndex(x=>x.id===d) + ' --> N' + i)),
     '```', ''].join('\n')
 }

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { ASSIST, digest, need, one, roster, str, now } from './contracts.mjs'
 import { modelName, summaryModel } from './identity.mjs'
 import { readDefaults } from './bot-defaults.mjs'
+import { combineRoster, sendProject, observeProject, projectSeat } from './project-bots.mjs'
 
 const exec = promisify(execFile)
 const windows = process.platform === 'win32'
@@ -37,7 +38,7 @@ export async function cli(args, timeout = 12000) {
   if (!answer.ok) {
     const e = new Error(String(answer.error?.code || 'Orca') + ' · ' + String(answer.error?.message || '调用失败').slice(0,350))
     e.code = answer.error?.code
-    e.requestId = answer.error?.data?.requestId ?? null
+    e.requestId = answer.error?.data?.requestId ?? answer.error?.data?.orchestrationRequestId ?? null
     throw e
   }
   return answer.result
@@ -83,7 +84,7 @@ export class Native {
     const {bots} = await this.call(['bot','list','--environment','local'])
     need(Array.isArray(bots),'未能读取本机名册')
     const seats=roster(bots.map(b=>({...b,...settingsOf(b)})),db.pins,db.holds)
-    if(compact) return seats
+    if(compact) return combineRoster(seats,db)
     const defaults=this.readDefaults(seats.filter(s=>!['model','effort','launch'].some(k=>
       Object.hasOwn(bots.find(b=>b.id===s.id)||{},k))))
     await Promise.all(seats.map(async seat=>{
@@ -107,7 +108,7 @@ export class Native {
         Object.assign(seat,settingsOf(row),{source:'receipt',confirmed:row.at})
       }
     }))
-    return seats
+    return combineRoster(seats,db)
   }
   async agents() {
     const rows = (await this.call(['agent','installed','--environment','local'])).agents
@@ -141,7 +142,7 @@ export class Native {
     const models=needsCatalog ? await this.catalog(agent) : []
     if(!needsCatalog) one(agent,(await this.agents()).map(x=>x.id),'Agent')
     const target = (await this.roster(db)).find(r=>r.role === role)
-    need(target?.available && target.id === id && db.pins[role] === id,'岗位身份变化，请刷新名册')
+    need(target?.available && !projectSeat(target) && target.id === id && db.pins[role] === id,'岗位身份变化，请刷新名册')
     need(!expected || ['agent','model','effort'].every(k=>expected[k]===target[k]),'原生设置已变化，请刷新名册')
     need(model || target.agent===agent,'切换接入方式时请选择型号或使用默认型号')
     if(model && model!=='default') one(safeLabel(model),models.map(x=>x.id),'型号')
@@ -206,16 +207,19 @@ export class Native {
       body = project.fs.resolve(a.prompt.file)
       project.fs.checked(a.prompt)
       project.fs.checked(a.request)
-      need(project.db.mailbox?.handle === a.from && /^term_[\w-]+$/.test(a.from),'收件箱不符')
+      need(projectSeat(target)===(a.transport==='project'),'派工通道已更改')
+      if(!projectSeat(target)) need(project.db.mailbox?.handle === a.from && /^term_[\w-]+$/.test(a.from),'收件箱不符')
     } catch (e) {
       // Only checks that run BEFORE dispatch can prove that no message was sent.
       throw Object.assign(new Error(e.message),{notSent:true})
     }
+    if(a.transport==='project') return sendProject(this.call,project,a)
     const r = await this.call(['orchestration','send','--from',a.from,'--to','bot:' + a.bot,
       '--type','handoff','--chat','new','--subject',a.subject,'--body-file',body,'--full'],25000)
     return receipt(r)
   }
   async observe(a) {
+    if(a.transport==='project') return observeProject(this.call,a,settled)
     let recovered
     if (a.requestId && !a.messageId) {
       const r = await this.call(['orchestration','request-show','--request',a.requestId,'--full']).catch(()=>null)
@@ -251,6 +255,7 @@ export class Native {
     return settled(a,{...result,settledAt:turn.at},turn.outcome,said)
   }
   async reveal(a) {
+    need(a.transport!=='project','请在当前工作区的聊天中查看项目 Bot 会话')
     need(a.session && /^[a-zA-Z0-9][\w:.@/-]{0,260}$/.test(a.session),'尚未确认会话')
     const data=await this.call(['bot','chats','--environment','local','--bot',a.bot,'--all'])
     need((data.bot===a.role || data.bot?.id===a.bot) &&

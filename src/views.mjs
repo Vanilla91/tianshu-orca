@@ -8,7 +8,7 @@ export function rolesView(ui) {
   return html`${header('八岗名册','新派工跟随岗位，旧记录保留当时身份。',ib('refreshSeats','重新核对岗位','refresh'))}
   ${ui.rosterError && html`<p class="alert">${ui.rosterError}</p>`}
   <div class="box list">${seats.map(seatRow)}</div>
-  <p class="muted">点选岗位可修改模型、思考深度和头像。金边标出本项目自定义头像。</p>
+  <p class="muted">空岗首次保存模型会自动注册项目 Bot。已有同名 Orca Bot 可直接绑定。点选岗位可调整思考深度和头像。</p>
   <div class="buttons">${btn('registry','查看备官榜','','exam')}</div>
   ${section('本机资源',btn('gateway','检测 Qwen','link','refresh'))}
   <div class="box"><strong>${ui.gateway ? ui.gateway.reason||'本地摘要可用':'仅在启用后请求摘要'}</strong>
@@ -17,7 +17,7 @@ export function rolesView(ui) {
     ${typeof ui.gateway?.loaded==='boolean' && html`<small>共享网关 · ${ui.gateway.loaded?'已加载':'未加载'} · ${ui.gateway.active} 个请求
       ${ui.gateway.idle_s!=null?' · 空闲 '+Math.floor(ui.gateway.idle_s)+' 秒':''}</small>`}
   </div>
-  ${ui.history?.length>0&&html`${section('任免记录')}<div class="box">${ui.history.map(x=>html`<p>${role(x.role)} · ${({pin:'绑定',hold:'停任',reinstate:'复任',intent:'拟任记录',rejected:'原生校验未通过','bot.set':'任命已核对'})[x.source]}　${modelName(x.model)}${x.effort?' · 思考 '+effortName(x.effort):x.source==='bot.set'?' · 默认深度':''}<small>${date(x.at)} · ${x.id}</small></p>`)}</div>`}`
+  ${ui.history?.length>0&&html`${section('任免记录')}<div class="box">${ui.history.map(x=>html`<p>${role(x.role)} · ${({pin:'绑定',hold:'停任',reinstate:'复任',intent:'拟任记录',rejected:'原生校验未通过','bot.set':'任命已核对','project.create':'自动注册项目 Bot','project.set':'更新项目 Bot',adopt:'改用原生 Bot'})[x.source]}　${modelName(x.model)}${x.effort?' · 思考 '+effortName(x.effort):x.source==='bot.set'?' · 默认深度':''}<small>${date(x.at)} · ${x.id}</small></p>`)}</div>`}`
 }
 
 const reasons = {quota:'订阅耗尽',auth:'认证失败',limit:'限流',network:'网络',service:'服务中断',receipt:'回执异常',
@@ -135,7 +135,8 @@ export function historyView(data) {
   <p>动作　${a.id}<br>Bot　${a.bot}<br>会话　${a.session||'未确认'}<br>请求　${a.requestId||'—'}<br>消息　${a.messageId||'—'}</p>
   ${a.detail && html`<p class="wrap">${a.detail}</p>`}${a.checkpoint && html`<p>交接　${a.checkpoint.remaining}</p>
     <small>沿用 ${a.checkpoint.files?.length||0} 项 · 草稿 ${a.checkpoint.drafts?.length||0} 份</small>`}
-  ${data.native && a.session && (!['inspect','audit'].includes(a.kind) || ['decision','delivered'].includes(data.phase)) &&
+  ${a.transport==='project' && html`<small>项目 Bot · 当前工作区的独立 Orca 聊天</small>`}
+  ${data.native && a.transport!=='project' && a.session && (!['inspect','audit'].includes(a.kind) || ['decision','delivered'].includes(data.phase)) &&
     btn('reveal','打开原生会话','link','arrow',a.id)}</details>`)}
   ${data.spec && html`<details class="box"><summary>任务书与 Mermaid 依赖图</summary><pre>${data.spec}</pre></details>`}
   ${data.snapshots.map(x=>digest('快照 '+x.round,x.hash))}
