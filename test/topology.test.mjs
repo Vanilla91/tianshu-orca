@@ -49,7 +49,7 @@ test('拒绝重复、越权、混层、缺岗、逆序、摘要提前和全停�
     {...tree,bots:tree.bots.map(()=>ARCH)},{...tree,rows:tree.rows.slice(1)},
     {...tree,rows:tree.rows.toReversed()},off(ENG,RESEARCH,SPECIAL)
   ]) await assert.rejects(update(f,invalid))
-  assert.throws(()=>move(tree,ASSIST,'swap',ARCH),/摘要/)
+  assert.equal(occupant(move(tree,ASSIST,'swap',ARCH),ARCH),ASSIST)
   assert.throws(()=>before(tree,ASSIST,ENG),/摘要/)
   assert.throws(()=>move(tree,ENG,'join',at(tree,AUDIT)),/并行/)
   assert.throws(()=>before(tree,INSPECT,ARCH),/顺序/)
@@ -242,14 +242,14 @@ test('昏君仍可全托管，圣人逐项允行不会代替介入点，超出�
 test('仅用在任岗能让任意一名在任 Bot 独立工作，保留介入配置，不把停用者重新启用',async t=>{
   const f=await fixture(t)
   const original=off(final)
-  for(const role of roles.filter(x=>x!==ASSIST)) {
+  for(const role of roles) {
     const tree=readyLayout(original,[{role,available:true}])
     assert.equal(sequence(tree).planner,role)
     assert.equal(sequence(tree).reviewers.length,0)
     assert.deepEqual(sequence(tree).teams.flat().map(x=>occupant(tree,x)),[role])
     assert.deepEqual(automaticPhases(tree,'wise'),['decision'])
   }
-  assert.throws(()=>readyLayout(off(ENG),[{role:ENG,available:true},{role:ASSIST,available:true}]),/激活/)
+  assert.throws(()=>readyLayout(off(ENG),[{role:ENG,available:true},{role:ASSIST,available:true,gatewayOnly:true}]),/激活/)
   const ready=readyLayout(original,[{role:ARCH,available:true}])
   await update(f,ready)
   const a=await demo(f)

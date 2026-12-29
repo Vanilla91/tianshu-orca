@@ -32,6 +32,7 @@ export function seatRows() {
 
 function answer(req,opts) {
   const {role,task,round}=req.binding
+  if(req.material.index) return {summary:'本轮成果 '+round+' · '+req.material.index.flatMap(t=>t.files).join('、')}
   if(role===ARCH) return opts.plan || document
   if(role===COUNSEL) return {summary:'说明需标明来源', items:[{task:'guide',reason:'可追溯性',add:'补充来源行'}]}
   if(role===AUDIT || role===INSPECT) {

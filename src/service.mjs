@@ -1,17 +1,17 @@
 import path from 'node:path'
 import { ASSIST, offices, event, hash, need, str, exact, one, now, verifyLog, specification } from './contracts.mjs'
 import { Project, checkSnapshot, verifyResult, checkpointFiles, verifyRecords } from './vault.mjs'
-import { create, choose, decide, Engine, nextSteps, openAttempt, deadline, overdue } from './engine.mjs'
+import { create, choose, decide, Engine, nextSteps, openAttempt, deadline, overdue, pendingSummary, skipSummary } from './engine.mjs'
 import { Native, gateway } from './orca.mjs'
 import { examView, openExam, submitPapers, markPapers, reserve, registry, verifyExam, performance, evaluate, dimensions, weights } from './personnel.mjs'
 import { archive, citation, search, addReference, verifyArticle } from './library.mjs'
-import { validAvatar, summaryModel } from './identity.mjs'
+import { validAvatar, summaryTarget, gatewayAgent } from './identity.mjs'
 import { saveBot, adoptNative } from './project-bots.mjs'
-import { standard, validateTopology, isDefault } from './topology.mjs'
+import { standard, validateTopology, isDefault, occupant, on } from './topology.mjs'
 import { phaseAuto, nextMove, passGate, verifyRoute, subjectOf } from './routing.mjs'
 
 const workOps = ['advance','approve','pause','resume','stop','redesign','repair','recheck','deliver',
-  'handoff','archive','verify','preview','history','assess','extend','permit','takeControl','reveal','folder','summary','passGate']
+  'handoff','archive','verify','preview','history','assess','extend','permit','takeControl','reveal','folder','summary','passGate','skipSummary']
 const single = (a,id,label) => { const value=a.find(x=>x.id===id); need(value,'找不到' + label); return value }
 export async function context(host) {
   const [current, listing] = await Promise.all([host.host.call('workspace.readContext'),host.host.call('workspace.list')])
@@ -44,7 +44,8 @@ export function caseView(run) {
     plan:run.plan || run.original, originalHash:run.original ? hash(run.original) : null, advice:run.advice,
     accepted:run.accepted,approval:run.approval,relay:run.relay||[],selected:run.selected,steps,
     topology:run.topology||null,gate:nextMove(run,steps).gate||null,passed:run.passed||[],auto:phaseAuto(run),
-    results,assistant:run.assistant,issues:run.issues,escalated:run.escalated,delivery:run.delivery,
+    results,optional:run.optional,assistant:run.assistant,summaryTarget:run.summaryTarget,summaryPending:pendingSummary(run),
+    issues:run.issues,escalated:run.escalated,delivery:run.delivery,
     latest:run.snapshots.at(-1)?.record,decisions:run.decisions.slice(-10),reviews:visible.slice(-4),
     attempts:run.attempts.slice(-100).map(a=>attemptView(a,concealed && a.round===run.round)),
     hasPending:run.attempts.some(openAttempt), pendingCount:run.attempts.filter(openAttempt).length }
@@ -54,7 +55,7 @@ function summary(p) {
   return { scope:p.scope,name:p.name,revision:p.db.rev,root:p.fs.root,home:p.home,
     topology,topologyHash:hash(topology),
     runs:p.db.runs.map(r=>({id:r.id,title:r.title,mode:r.mode,governance:r.governance||'wise',phase:r.phase,paused:r.paused,at:r.at,
-      background:background(r),intervention:!!(r.topology && nextMove(r,nextSteps(r)).gate),
+      background:background(r),intervention:!!(r.topology && nextMove(r,nextSteps(r)).gate),summaryPending:!!pendingSummary(r),
       pending:r.attempts.filter(openAttempt).length,round:r.round})),
     archive:p.db.archive.map(({id,title,source,mode,run,at})=>({id,title,source,mode,run,at})),
     exams:p.db.exams.map(({id,title,role,phase,stage})=>({id,title,role,phase,stage})),
@@ -186,7 +187,6 @@ export class Service {
     if (op==='roster') {
       const seats=await this.native.roster(db,body.compact===true)
       if(!body.compact) await Promise.all(seats.map(async s=>{
-        if(s.role===ASSIST) s.summaryEffort=db.summaryEffort||null
         s.avatar=await avatarFor(p,s.role)
         s.avatarRevision=hash(s.avatar)
       }))
@@ -202,7 +202,10 @@ export class Service {
         throw e
       }
     }
-    if (op==='gateway') return gateway()
+    if (op==='gateway') {
+      need(db.workspaceBots?.[ASSIST]?.agent===gatewayAgent.id,'当前没有启用本机摘要网关')
+      return gateway()
+    }
     if (op==='registry') return {items:registry(p)}
     if (op==='search') return { hits:search(p,body.query,body.includePractice === true) }
     if (op==='stats') {
@@ -248,13 +251,22 @@ export class Service {
     let advance = false
     let save = true
     if (op==='new') {
-      exact(body,['op','scope','revision','mode','goal','title','inputs','optional','ref','governance','delegate','maxWork'],'新任务')
-      run = create(p,{...body, knowledge:citation(p,body.ref)})
+      exact(body,['op','scope','revision','mode','goal','title','inputs','optional','summaryTarget','ref','governance','delegate','maxWork'],'新任务')
+      let target=null
+      if(body.mode==='native' && body.optional===true && on(db.topology,ASSIST)) {
+        const role=occupant(db.topology,ASSIST)
+        target=summaryTarget((await this.native.roster(db)).find(s=>s.role===role))
+        need(target && body.summaryTarget && hash(target)===hash(body.summaryTarget),
+          '请刷新名册，重新核对摘要模型后勾选。未向模型发送任何材料')
+      }
+      run = create(p,{...body,summaryTarget:target,knowledge:citation(p,body.ref)})
       advance = true
     } else if(op==='topology') {
       exact(body,['op','scope','revision','topology','previous'],'机构设置')
       need(body.previous===hash(db.topology||standard()),'机构设置已在其他窗口变化，请重新读取')
       const next=validateTopology(body.topology)
+      need(occupant(next,ASSIST)===ASSIST || db.workspaceBots?.[ASSIST]?.agent!==gatewayAgent.id,
+        '本机网关仅支持摘要，请先在八岗换成 Orca 模型再互换职责')
       if(hash(next)===body.previous) save=false
       else {
         if(isDefault(next)) delete db.topology
@@ -264,6 +276,10 @@ export class Service {
     } else if(op==='passGate') {
       verifyRecords(p,run)
       passGate(p,run,nextSteps(run),body.gate,body.note)
+      advance=true
+    } else if(op==='skipSummary') {
+      verifyRecords(p,run)
+      skipSummary(p,run,body.token)
       advance=true
     } else if (op==='approve') {
       need(!phaseAuto(run),'自动规则仍在处理此案')
@@ -305,8 +321,9 @@ export class Service {
         event(db,run,'终止新派工',replanning?'退回重拟':'保存在途及历史证据')
         if (replanning) {
           const previous = run
+          const target=previous.summaryTarget?.role===occupant(db.topology,ASSIST)?previous.summaryTarget:null
           run=create(p,{goal:previous.goal,mode:previous.mode,title:previous.title.slice(0,70)+' · 重拟',delegate:true,
-            governance:previous.governance==='sage'?'sage':'wise',optional:previous.optional,knowledge:previous.knowledge,
+            governance:previous.governance==='sage'?'sage':'wise',optional:!!target,summaryTarget:target,knowledge:previous.knowledge,
             redesign:{prior:previous.id,note:str(body.note,'重拟要求',2000)}})
           run.inputs=previous.inputs.map(f=>({path:f.path,...p.copy(f,p.dir(run)+'/inputs/'+f.path)}))
           if(run.mandate) {
@@ -332,12 +349,6 @@ export class Service {
       await saveBot(this.native,db,body)
     } else if(op==='adopt') {
       await adoptNative(this.native,db,body)
-    } else if(op==='summaryEffort') {
-      const seat=(await this.native.roster(db)).find(s=>s.role===ASSIST)
-      need(seat?.available && body.role===ASSIST && seat.id===body.bot,'本地摘要岗位已变化，请刷新')
-      db.summaryEffort=one(body.effort,['default',...summaryModel.efforts.map(x=>x.value)],'本地摘要思考深度')
-      if(db.summaryEffort==='default') db.summaryEffort=null
-      event(db,null,'本地摘要思考深度',db.summaryEffort||'网关默认')
     } else if (['pin','hold','reinstate','appoint'].includes(op)) {
       const role = one(body.role,offices.map(x=>x.role),'岗位')
       const seat = (await this.native.roster(db)).find(x=>x.role===role)
@@ -353,7 +364,7 @@ export class Service {
       }
       let row={ role,id:seat.id,at:now(),source:op,previous:seat.pinned,agent:seat.agent }
       if (op==='appoint') {
-        need(role!==ASSIST && body.applyNative===true,'任免会改变原生 Bot 默认配置')
+        need(body.applyNative===true,'任免会改变原生 Bot 默认配置')
         let pending=false
         try {
           row=await this.native.appoint(db,role,seat.id,body.agent,body.model??'',async target=>{

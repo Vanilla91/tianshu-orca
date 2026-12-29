@@ -1,7 +1,7 @@
 import { html, btn, ib, flag, date, short, checked, input, area, select, empty, header, section, digest,
   roleOpts, kindLabel, role, taskState, icon } from './ui.mjs'
 import { seatRow } from './seats.mjs'
-import { effortName, modelName } from './identity.mjs'
+import { effortName, modelName, isGateway } from './identity.mjs'
 
 export function rolesView(ui) {
   const seats = ui.seats||[]
@@ -10,13 +10,13 @@ export function rolesView(ui) {
   <div class="box list">${seats.map(seatRow)}</div>
   <p class="muted">空岗首次保存模型会自动注册项目 Bot。已有同名 Orca Bot 可直接绑定。点选岗位可调整思考深度和头像。</p>
   <div class="buttons">${btn('registry','查看备官榜','','exam')}</div>
-  ${section('本机资源',btn('gateway','检测 Qwen','link','refresh'))}
-  <div class="box"><strong>${ui.gateway ? ui.gateway.reason||'本地摘要可用':'仅在启用后请求摘要'}</strong>
+  ${seats.some(isGateway) && html`${section('本机资源',btn('gateway','检测 Qwen','link','refresh'))}
+  <div class="box"><strong>${ui.gateway ? ui.gateway.reason||'本机摘要网关可用':'仅在启用后请求摘要'}</strong>
     <p>${ui.gateway?.gpu_free_mib!=null?'显存余量 '+ui.gateway.gpu_free_mib+' MiB · 内存余量 '+ui.gateway.ram_avail_mib+' MiB':'不启动服务，不切换云端模型。'}</p>
     ${ui.gateway?.at && html`<small>${date(ui.gateway.at)} · 空闲卸载 ${ui.gateway.idle_unload_sec ?? '未知'} 秒</small>`}
     ${typeof ui.gateway?.loaded==='boolean' && html`<small>共享网关 · ${ui.gateway.loaded?'已加载':'未加载'} · ${ui.gateway.active} 个请求
       ${ui.gateway.idle_s!=null?' · 空闲 '+Math.floor(ui.gateway.idle_s)+' 秒':''}</small>`}
-  </div>
+  </div>`}
   ${ui.history?.length>0&&html`${section('任免记录')}<div class="box">${ui.history.map(x=>html`<p>${role(x.role)} · ${({pin:'绑定',hold:'停任',reinstate:'复任',intent:'拟任记录',rejected:'原生校验未通过','bot.set':'任命已核对','project.create':'自动注册项目 Bot','project.set':'更新项目 Bot',adopt:'改用原生 Bot'})[x.source]}　${modelName(x.model)}${x.effort?' · 思考 '+effortName(x.effort):x.source==='bot.set'?' · 默认深度':''}<small>${date(x.at)} · ${x.id}</small></p>`)}</div>`}`
 }
 

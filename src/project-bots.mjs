@@ -1,5 +1,6 @@
 import { ASSIST, offices, one, need, now, uid, roster, event, hash } from './contracts.mjs'
-import { summaryModel } from './identity.mjs'
+import { gatewayAgent, gatewayModel } from './identity.mjs'
+import { occupant } from './topology.mjs'
 
 // Workspace Bots use the owner's installed Orca agents. Their identity, like
 // a native Bot's, outlives model changes. They never impersonate a global Bot.
@@ -17,6 +18,12 @@ export function combineRoster(native,db) {
       localSetting(item.agent) && (item.model===null || localSetting(item.model)) &&
       (item.effort===null || (item.model && localSetting(item.effort))),'项目 Bot 身份或配置不一致')
     const row=roster([{...item,name:role,paused:false}],db.pins,db.holds).find(x=>x.role===role)
+    if(item.agent===gatewayAgent.id) {
+      need(role===ASSIST && item.model===gatewayModel.id,'本地网关的岗位或型号不符')
+      row.gatewayOnly=true
+      // v1.2 stored this separate preference outside the project Bot.
+      row.effort=item.effort || db.summaryEffort || null
+    }
     // "身份变更" means there is exactly one local entry with an ID other
     // than our project pin. A switch always requires its own owner action.
     const candidate=seat.status==='身份变更'?{id:seat.id,agent:seat.agent}:null
@@ -30,32 +37,33 @@ export async function saveBot(native,db,body) {
   const agent=body.agent
   let model=body.model||'', effort=body.effort||''
   need(typeof model==='string' && typeof effort==='string','请检查型号与思考深度')
-  if(role===ASSIST) {
-    need(!existing && agent==='qwen-local' && model===summaryModel.id && !effort,'本地摘要只使用固定网关')
-    effort=null
+  need(localSetting(agent) && (model || existing && agent===existing.agent && effort),'请选择接入方式和型号')
+  let directory
+  if(agent===gatewayAgent.id) {
+    need(role===ASSIST && occupant(db.topology,ASSIST)===role,'本机网关只能担任成果摘要，请先恢复该岗职责')
+    directory=[gatewayModel]
   } else {
-    need(localSetting(agent) && (model || existing && agent===existing.agent && effort),'请选择接入方式和型号')
-    let directory
     try { directory=await native.catalog(agent) }
     catch(error) {
       if(model!=='default' || !['model_catalog_unavailable','capability_unsupported'].includes(error.code)) throw error
       one(agent,(await native.agents()).map(x=>x.id),'Agent')
       directory=[]
     }
-    if(model==='default') model=directory.find(m=>m.isDefault)?.id||null
-    else if(!model) model=existing.model
-    const spec=directory.find(m=>m.id===model)
-    need(!model || spec && localSetting(model),'型号不可用，请刷新模型目录')
-    if(effort==='default') effort=null
-    else if(!effort) effort=existing?.agent===agent && existing.model===model ? existing.effort:null
-    need(effort===null || spec && localSetting(effort) && spec.efforts.some(x=>x.value===effort),'该型号不支持所选思考深度')
   }
+  if(model==='default') model=directory.find(m=>m.isDefault)?.id||null
+  else if(!model) model=existing.model
+  const spec=directory.find(m=>m.id===model)
+  need(!model || spec && localSetting(model),'型号不可用，请刷新模型目录')
   const current=(await native.roster(db)).find(s=>s.role===role)
   need(current && !db.holds[role] && body.bot===current.id && (body.previousPin??null)===current.pinned &&
     (existing ? projectSeat(current) && current.available && current.id===existing.id : current.status==='空缺'),
     '岗位身份已变化，请刷新名册。已有原生 Bot 时请直接绑定')
   if(existing) need(body.expected && ['agent','model','effort'].every(k=>body.expected[k]===current[k]),
     '项目 Bot 设置已变化，请刷新名册')
+  if(effort==='default') effort=null
+  else if(!effort) effort=existing?.agent===agent && existing.model===model ? current.effort:null
+  need(effort===null || spec && localSetting(effort) && spec.efforts.some(x=>x.value===effort),'该型号不支持所选思考深度')
+  if(role===ASSIST) delete db.summaryEffort
   const at=now(), id=existing?.id||'ts-'+uid()
   const bot={role,id,agent,model,effort,registeredAt:existing?.registeredAt||at}
   db.workspaceBots??={}
@@ -75,6 +83,7 @@ export async function adoptNative(native,db,body) {
     pins:{...db.pins,[role]:id}})).find(s=>s.role===role)
   need(next?.available && next.id===id && next.agent===agent,'原生 Bot 不可用')
   delete db.workspaceBots[role]
+  if(role===ASSIST) delete db.summaryEffort
   db.pins[role]=id
   db.appointments.push({role,id,agent,at:now(),source:'adopt',previous:row.id})
   event(db,null,'切换为原生 Bot',role+' · '+id)
@@ -88,7 +97,7 @@ const address=id=>'orca_session_id:'+id
 export async function sendProject(call,p,a) {
   let session,text
   try {
-    need(idPattern.test(a.bot) && localSetting(a.agent) && (!a.model || localSetting(a.model)) &&
+    need(idPattern.test(a.bot) && a.agent!==gatewayAgent.id && localSetting(a.agent) && (!a.model || localSetting(a.model)) &&
       (!a.effort || a.model && localSetting(a.effort)),'项目 Bot 配置不可用')
     text=p.fs.checked(a.prompt).toString('utf8')
     const args=['agent','launch',...local,'--agent',a.agent,'--surface','chat','--worktree','id:'+p.workspaceId]

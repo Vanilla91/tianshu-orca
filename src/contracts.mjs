@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { summaryLabel } from './identity.mjs'
 
 import { offices, ARCH, COUNSEL, ENG, RESEARCH, SPECIAL, ASSIST, INSPECT, AUDIT, workers, occupant, canRelay, describe } from './topology.mjs'
 export { offices, ARCH, COUNSEL, ENG, RESEARCH, SPECIAL, ASSIST, INSPECT, AUDIT, workers }
@@ -190,6 +191,7 @@ export function approvalFor(run) {
     ...(run.governance ? {governance:run.governance,mandate:run.mandate ?? null} : {}),
     ...(run.topology ? {topology:run.topology} : {}),
     ...(run.relay?.length ? {relay:run.relay,order:constructionRelay} : {}),
+    ...(run.summaryTarget ? {summaryTarget:run.summaryTarget} : {}),
     plan:planOf(run.plan,true), version:run.version, optional:run.optional })
 }
 export function canExecute(run,task,role,via=null) {
@@ -218,6 +220,7 @@ export function specification(run) {
   return ['# ' + run.title, '',run.goal,'','版本 ' + run.version + ' · 并发 ' + plan.parallel + ' · 执行上限 ' + plan.budget,
     '运行方式　'+({wise:run.topology?'明君 · 按图介入':'明君 · 两道裁定',foolish:'昏君 · 本案委托',sage:'圣人 · 逐项允行'}[run.governance||'wise']),
     ...(run.topology?['机构链路　'+describe(run.topology,run.governance)]:[]),
+    ...(run.summaryTarget?['成果摘要　'+run.summaryTarget.role+' · '+summaryLabel(run.summaryTarget)]:[]),
     '立项人　'+run.approval.actor,
     ...(run.relay?.length?['建设接力　'+run.relay.join('、')+' · 仅订阅耗尽且核准退出时，攻坚 → 考据 → 工程']:[]),
     ...(run.accepted.length ? ['','## 选批差异',...run.advice.items.filter(x=>run.accepted.includes(x.id))

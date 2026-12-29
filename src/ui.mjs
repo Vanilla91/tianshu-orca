@@ -1,4 +1,4 @@
-import { modelName, effortName } from './identity.mjs'
+import { modelName, effortName, summaryTarget, summaryLabel } from './identity.mjs'
 import { isDefault, automaticPhases, describe, sequence, canRelay, occupant, on, ASSIST } from './topology.mjs'
 // Tagged templates escape all untrusted text, including model output, names and paths.
 class Markup { constructor(value) { this.value=value } }
@@ -52,10 +52,10 @@ export const digest = (label,v)=>html`<details class="hash"><summary>${label} <c
 export const roleOpts = seats=>seats.map(x=>({id:x.role,name:x.office+' · '+x.title}))
 export const active = r=>r && !['stopped','delivered'].includes(r.phase)
 export const phaseLabel = {plan:'中书拟案',advice:'门下轻审',approval:'待立项',work:'执行中',repair:'整改中',review:'独立审查',decision:'待裁定',delivered:'已交付',stopped:'已终止'}
-export const kindLabel = {plan:'拟案',advice:'轻审',work:'执行',repair:'整改',inspect:'验收',audit:'重点审计'}
-export const names = {Architect:'拟案',Counselor:'轻审',Engineer:'工程',Researcher:'考据',Specialist:'攻坚',Dispatcher:'本地摘要',Inspector:'全面验收',Auditor:'重点审计'}
+export const kindLabel = {plan:'拟案',advice:'轻审',work:'执行',repair:'整改',summary:'成果摘要',inspect:'验收',audit:'重点审计'}
+export const names = {Architect:'拟案',Counselor:'轻审',Engineer:'工程',Researcher:'考据',Specialist:'攻坚',Dispatcher:'成果摘要',Inspector:'全面验收',Auditor:'重点审计'}
 export const role = id=>names[id?.replace('TIANSHU-','')] || id
-const status = r=>r.paused ? flag('已暂停','warn') : r.gate||r.intervention?flag('待介入','warn'):flag(phaseLabel[r.phase],
+const status = r=>r.paused ? flag('已暂停','warn') : r.gate||r.intervention?flag('待介入','warn'):flag(r.summaryPending?'成果摘要':phaseLabel[r.phase],
   ['approval','decision'].includes(r.phase)?'warn':r.phase==='delivered'?'good':r.phase==='stopped'?'':'accent')
 const article = (title,text)=>html`<details class="box"><summary>${title}</summary><p class="wrap">${text}</p></details>`
 const tabs = [['home','案牍','home'],['roles','八岗','people'],['organization','机构','organization'],['stats','考课','chart'],['exams','科举','exam'],['library','典藏','library']]
@@ -78,6 +78,19 @@ export function banner(s) {
   <div class="actions">${ib('refresh','刷新当前工作区','refresh')}${ib('help','使用说明','help')}</div>`
 }
 export const navigation = tab=>tabs.map(([key,label,ico])=>html`<button class="tab" data-act="tab" data-id="${key}" title="${key==='organization'?'机构设置':label}" aria-current="${tab===key?'page':'false'}">${icon(ico,17)}${label}</button>`)
+export function summaryChoice(s,ui) {
+  if(!on(s.topology,ASSIST)) return null
+  return summaryTarget(ui.seats?.find(x=>x.role===occupant(s.topology,ASSIST)))
+}
+function summaryPicker(s,ui) {
+  if(!on(s.topology,ASSIST)) return html`<small>成果摘要已在机构设置中停用。</small>`
+  const target=summaryChoice(s,ui)
+  const selected=target && JSON.stringify(target)===JSON.stringify(ui.optional)
+  return html`<div class="line"><b>成果摘要</b>${btn('configureSummary','设置摘要模型','link','people')}</div>
+    ${target?checked('optional','yes','本案启用 · '+summaryLabel(target),
+      '仅提供任务编号、文件名和工作摘要。'+(target.route==='gateway'?'仅在本机整理。':'会使用所选模型的额度。'),selected):
+      html`<small>摘要岗未就绪。可先设置模型，或直接提交任务。</small>`}`
+}
 export function home(s,ui) {
   const pending = s.runs.filter(active)
   const ready = ui.seats?.filter(x=>x.available).length
@@ -97,10 +110,9 @@ export function home(s,ui) {
   <section class="composer">
     <textarea id="goal" maxlength="12000" rows="4" aria-label="任务需求" placeholder="描述目标、要交付的成果和验收条件…">${ui.draft||''}</textarea>
     ${ui.ref && html`<div class="cite">${icon('library')}<span>${ui.ref.title} · 第 ${ui.ref.line} 行</span>${ib('uncite','移除引用','close')}</div>`}
-    <details id="inputDetails" ${ui.inputs?'open':''}><summary>${icon('plus',14)} 输入文件及本地摘要</summary>
+    <details id="inputDetails" ${ui.inputs||ui.optional||ui.inputsOpen?'open':''}><summary>${icon('plus',14)} 输入文件及成果摘要</summary>
       ${area('inputs','工作区相对路径，每行一个','如 docs/说明.md',ui.inputs||'',2)}
-      ${on(s.topology,ASSIST)?checked('optional','yes','启用本机 Qwen 整理成果索引','忙碌或离线时跳过，不转发给其他模型。',ui.optional):
-        html`<small>本机摘要已在机构设置中停用。</small>`}
+      ${summaryPicker(s,ui)}
     </details>
     ${auto.length>0 && html`<div class="mandate">
       <label class="line">执行次数上限（含整改）<input id="maxWork" type="number" min="1" max="20" value="${ui.maxWork??8}"></label>
@@ -221,7 +233,7 @@ function results(r) {
       ${o.inherited && html`<small>沿用前任　${o.inherited.agent} · ${short(o.inherited.action)}</small>`}</span>${icon('right',14)}</button>`)}
     ${x.tests.some(t=>t.result==='未测') && flag('存在未测项','warn')}
     ${x.limitations.map(l=>html`<small class="warn-text">${l}</small>`)}</div>`)}</div>
-    ${r.assistant && article('本地索引',r.assistant.skipped?r.assistant.reason:r.assistant.summary)}`
+    ${r.assistant && r.optional && article('成果摘要'+(r.summaryTarget?' · '+summaryLabel(r.summaryTarget):''),r.assistant.skipped?r.assistant.reason:r.assistant.summary)}`
 }
 export function runView(s) {
   const r=s.run
@@ -229,7 +241,8 @@ export function runView(s) {
   const live=active(r)
   const acting=live&&!r.paused
   const busy=acting&&!r.gate&&!['approval','decision'].includes(r.phase)
-  const shown=r.attempts.filter(x=>x.observationError||['failed','uncertain','claimed'].includes(x.status))
+  const shown=r.attempts.filter(x=>(x.kind!=='summary'||x.id===r.summaryPending) &&
+    (x.observationError||['failed','uncertain','claimed'].includes(x.status)))
   const limited = r.issues.some(i=>i.open) || r.results.some(x=>x.limitations.length || x.tests.some(t=>t.result==='未测'))
   return html`<div class="line top">${btn('home','全部案卷','link','back')}<div class="actions">${status(r)}${ib('history','查看完整记录','clock')}</div></div>
     <h2>${r.title}</h2><small>${modeName(r.governance)} · ${r.mode==='native'?'原生任务':'离线演练 · 不计入考课'} · ${date(r.at)} · V${r.version}</small>
@@ -246,8 +259,10 @@ export function runView(s) {
       <div class="buttons">${btn('passGate','放行并继续','primary','play',r.gate.id)}</div></section>`}
     ${acting && r.phase==='repair' && html`<section class="box">
       <div class="line"><span>${r.overdue?'已超期，暂停新派工':r.due?'截止 '+date(r.due):'未设整改期限'}</span>${btn('extendForm','调整期限','link','clock')}</div></section>`}
-    ${busy && html`<section class="box"><div class="line"><strong>${phaseLabel[r.phase]}</strong>${btn('advance','核对进度','link','refresh')}</div>
+    ${busy && html`<section class="box"><div class="line"><strong>${r.summaryPending?'成果摘要':phaseLabel[r.phase]}</strong>${btn('advance','核对进度','link','refresh')}</div>
        <p>${r.pendingCount ? r.pendingCount+' 项在途，本工作区内自动核对。' : r.tickets?.length?'请选择本次允行的动作。':'确认岗位状态后可继续推进。'}</p>
+       ${r.summaryPending && html`<small>${summaryLabel(r.summaryTarget)} · ${r.pendingCount?'跳过后将继续推进，已启动的会话可能仍在运行。':'跳过后本轮不发送摘要请求。'}</small>
+         ${btn('skipSummary','跳过本轮摘要','link','arrow',r.summaryPending)}`}
        ${r.phase==='review' && html`<small>本轮全部回执齐全前，审查意见保持隐藏。</small>`}
        ${r.steps.map(x=>html`<small>${role(x.role)} ${x.task} · ${x.waiting.length?'等待 '+x.waiting.join('、'):taskState(x.status)}</small>`)}
        ${r.blocked.map(b=>html`<div class="line alert"><span>${role(b.role)} · ${b.reason}</span>${btn('tab','查看八岗','link','','roles')}</div>`)}
@@ -256,7 +271,7 @@ export function runView(s) {
       <div class="line"><h3>${role(t.role)}${t.task?' · '+t.task:''}</h3>${btn('permit','允行此项','primary','play',t.id)}</div>
       <small>${t.agent||'原生岗位'} · ${modelName(t.model)||'按在任设置'}${t.effort?' · 思考 '+effortName(t.effort):''} · ${short(t.bot)}</small>
       <p>${t.task?r.plan.tasks.find(x=>x.id===t.task).job:
-        ({plan:'读取本案需求与所选材料，编制任务书。',advice:'独立轻审原案一次，逐条提出建议。',inspect:'独立核验全部产物与测试证据。',audit:'独立复核技术路线与关键结论。'}[t.kind])}</p>
+        ({plan:'读取本案需求与所选材料，编制任务书。',advice:'独立轻审原案一次，逐条提出建议。',summary:'根据任务编号、文件名和工作摘要整理成果索引。',inspect:'独立核验全部产物与测试证据。',audit:'独立复核技术路线与关键结论。'}[t.kind])}</p>
     </section>`)}
     ${shown.map(a=>html`<section class="box warnbox"><strong>${a.task || role(a.role)} · ${taskState(a.status)}</strong>
        ${a.observationError && html`<p>核对受阻，保留本次投递　${a.observationError}</p>`}
@@ -284,4 +299,4 @@ export function runView(s) {
       ${live && btn('stop','终止','danger-link')}${!live && r.hasPending && btn('advance','核对迟到回执')}
       ${btn('history','记录','link','clock')}${btn('home','返回案牍','link','back')}</div>`
 }
-export const taskState = key=>({new:'待派工',claimed:'待对账',sent:'等待回执',done:'已核验',failed:'未通过',uncertain:'投递待核',handoff:'待交接'})[key]||key
+export const taskState = key=>({new:'待派工',claimed:'待对账',sent:'等待回执',done:'已核验',failed:'未通过',uncertain:'投递待核',handoff:'待交接',skipped:'已跳过'})[key]||key

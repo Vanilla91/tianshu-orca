@@ -7,9 +7,21 @@ export const portraits = [
 ].map(([id,name])=>({id,name}))
 
 export const avatarSize = 96
-export const summaryModel = {
-  id:'qwen4-iq4xs-1m',efforts:['off','low','high','xhigh'].map(value=>({value}))
+// Compatibility for projects that explicitly registered the loopback gateway.
+// A normal Orca model (including a Qwen served by an Agent) is never this route.
+export const gatewayAgent = {id:'qwen-local',name:'本机 Qwen 网关 · 仅摘要'}
+export const gatewayModel = {
+  id:'qwen4-iq4xs-1m',name:'Qwen 4 · IQ4_XS · 1M',isDefault:true,
+  efforts:['off','low','high','xhigh'].map(value=>({value}))
 }
+export const isGateway = s=>s?.source==='project' && s.agent===gatewayAgent.id && s.model===gatewayModel.id
+export function summaryTarget(seat) {
+  if(!seat?.available || !seat.id || !seat.agent) return null
+  return {role:seat.role,bot:seat.id,agent:seat.agent,model:seat.model||null,effort:seat.effort||null,
+    route:isGateway(seat)?'gateway':seat.source==='project'?'project':'native'}
+}
+export const summaryLabel = t=>(t.route==='gateway'?'本机 Qwen 网关':modelName(t.model)||t.agent+' 默认型号')+
+  (t.effort?' · 思考 '+effortName(t.effort):'')
 export const pixelLength = avatarSize * avatarSize * 4 / 3 * 4
 export function validAvatar(value) {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 1) return false

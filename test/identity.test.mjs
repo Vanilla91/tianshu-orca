@@ -91,7 +91,7 @@ test('拒绝图片路径、URL、SVG、损坏像素、无关字段与非岗位�
   const view=encode(seatRow(forged,1))
   assert.doesNotMatch(view,/<script>|other\.png/)
   assert.match(view,/&lt;script&gt;/)
-  assert.match(encode(portrait({role:ASSIST,model:'gemini-4-neon'})),/qwen_stipend/)
+  assert.match(encode(portrait({role:ASSIST,model:'gemini-4-neon'})),/gemini_neon_usurp/)
 })
 test('图片读取前检查 PNG、JPEG 与 WebP 尺寸，限制空文件、体积及分辨率',()=>{
   const png=fs.readFileSync(new URL('../assets/kimi_ledger.png',import.meta.url))

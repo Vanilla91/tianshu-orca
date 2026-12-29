@@ -4,7 +4,8 @@ import { sequence, people, isUser, ASSIST, occupant, titleOf, location, automati
 export const flowOf=run=>sequence(run.topology,run.governance)
 export const phaseAuto=(r,phase=r.phase)=>!r.manualReason && (r.governance==='foolish' ||
   !!r.mandate?.auto?.includes(phase))
-export const subjectOf=r=>hash([r.goal,r.inputs,r.knowledge,r.optional,...(r.topology?[r.topology]:[])])
+export const subjectOf=r=>hash([r.goal,r.inputs,r.knowledge,r.optional,...(r.topology?[r.topology]:[]),
+  ...(r.summaryTarget?[r.summaryTarget]:[])])
 export function verifyRoute(run) {
   if(!run.topology) {
     need(!run.topologyHash && !run.mandate?.auto,'本案机构记录不完整')
@@ -56,6 +57,7 @@ function stopFor(run,slot) {
 // At any point only the first unfinished layer may run. Gates are derived
 // from the immutable case diagram and completed work, never from UI state.
 export function nextMove(run,steps) {
+  if(!run.topology && run.phase==='review' && !run.assistant) return {summary:true,batch:[]}
   if(!run.topology || !['plan','advice','work','repair','review'].includes(run.phase)) return {batch:steps}
   const flow=flowOf(run)
   for(const row of flow[run.phase]) {

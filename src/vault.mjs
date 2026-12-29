@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { describe } from './topology.mjs'
+import { summaryLabel } from './identity.mjs'
 import { verifyRoute } from './routing.mjs'
 import { digest, hash, need, publicPath, relative, verifyLog, pretty, uid, now, str, list, uniq, canExecute, frozen, confirmedExit } from './contracts.mjs'
 
@@ -375,7 +376,9 @@ function deliverySummary(run,snap,decision) {
     '  /  整改 '+item.rounds+' 轮', '依据  '+item.evidence)
   if(decision.acceptLimits) lines.push('本次交付记录了对上述限制的接受。')
   if(decision.note) lines.push('裁定说明  '+decision.note)
-  if(run.assistant) lines.push('','四  本机摘要',run.assistant.skipped ? run.assistant.reason : run.assistant.summary)
+  if(run.assistant && run.optional) lines.push('','四  成果摘要',
+    ...(run.summaryTarget?['本案设置  '+summaryLabel(run.summaryTarget)]:[]),
+    run.assistant.skipped ? run.assistant.reason : run.assistant.summary)
   return lines.join('\r\n')+'\r\n'
 }
 
@@ -405,12 +408,20 @@ export function verifyRecords(p,run) {
     p.fs.checked(signed.spec)
     need(signed.approval.hash===run.approval.hash && hash(signed.plan)===hash(run.plan),'立项记录不一致')
     if(run.topology) need(hash(signed.topology)===run.topologyHash,'立项时的机构链路不一致')
+    if(run.summaryTarget) need(hash(signed.summaryTarget)===hash(run.summaryTarget),'立项时的摘要岗位不一致')
   }
   for (const a of run.attempts) {
     if (a.status!=='done') continue
     p.fs.checked(a.prompt)
     p.fs.checked(a.request)
     p.fs.checked(a.response)
+    if(a.kind==='summary') {
+      const index=[run.assistant,...(run.pastIndexes||[])].find(x=>x?.attempt===a.id)
+      const source=p.fs.json(a.request.file).material.index
+      const report=p.fs.json(a.response.file)
+      need(index && hash(source)===index.sourceHash && report.result.summary===index.summary &&
+        hash(report.binding)===hash(a.binding),'摘要与原始回执不一致')
+    }
     if (a.proof) p.fs.checked(a.proof)
   }
   for (const item of run.reviews) {

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {fixture} from './fixtures.mjs'
 import {ARCH,ENG,ASSIST,offices,uid} from '../src/contracts.mjs'
-import {summaryModel} from '../src/identity.mjs'
+import {summaryTarget} from '../src/identity.mjs'
 import {encode} from '../src/ui.mjs'
 import {seatDetail,appointForm} from '../src/seats.mjs'
 import {observeProject} from '../src/project-bots.mjs'
@@ -125,13 +125,10 @@ test('空名册可完成整案，逐次用模型和深度开新聊天，保留�
   const f=await fixture(t,{catalog})
   const actions=chatHost(f)
   f.rows.splice(0)
-  for(const {role} of offices) {
-    if(role===ASSIST) await save(f,role,{agent:'qwen-local',model:summaryModel.id,effort:''})
-    else await save(f,role)
-  }
+  for(const {role} of offices) await save(f,role)
   assert.equal((await seat(f,ASSIST)).available,true)
   assert.equal((await f.op('roster',{compact:true})).seats.filter(s=>s.available).length,8)
-  await f.init()
+  await f.op('new',{mode:'native',goal:'测试八岗',optional:true,summaryTarget:summaryTarget(await seat(f,ASSIST))})
   await f.op('advance')
   assert.equal(f.sends.length,1)
   f.reload()
@@ -139,14 +136,19 @@ test('空名册可完成整案，逐次用模型和深度开新聊天，保留�
   assert.equal((await f.tick()).run.phase,'approval')
   await f.approve()
   await f.tick()
+  const index=(await f.tick()).run
+  assert.equal(index.attempts.at(-1).kind,'summary')
+  assert.equal(index.attempts.at(-1).role,ASSIST)
+  assert.ok(index.summaryPending)
   await f.tick()
   assert.equal((await f.tick()).run.phase,'decision')
   const {run}=await f.decide('deliver')
   assert.equal(run.phase,'delivered')
-  assert.equal(run.attempts.length,7)
-  assert.equal(new Set(run.attempts.map(x=>x.session)).size,7)
+  assert.equal(run.attempts.length,8)
+  assert.equal(new Set(run.attempts.map(x=>x.session)).size,8)
+  assert.match(run.assistant.summary,/guide.md/)
   assert.ok(run.attempts.every(x=>x.transport==='project' && x.status==='done' && x.effort==='high'))
-  assert.equal(actions.filter(x=>x[1]==='send').length,7)
+  assert.equal(actions.filter(x=>x[1]==='send').length,8)
   assert.equal(actions.filter(x=>x[0]==='terminal'||x[0]==='orchestration').length,0)
   assert.equal((await f.op('verify')).files,3)
 })

@@ -6,7 +6,7 @@ export const offices = [
   ['Engineer', '尚书省', '工程'],
   ['Researcher', '尚书省', '考据'],
   ['Specialist', '尚书省', '攻坚'],
-  ['Dispatcher', '尚书省', '本地摘要'],
+  ['Dispatcher', '尚书省', '成果摘要'],
   ['Inspector', '御史台', '全面验收'],
   ['Auditor', '御史台', '重点审计']
 ].map(([role, office, title]) => ({role:'TIANSHU-'+role,office,title}))
@@ -20,7 +20,7 @@ export const isUser=id=>people.includes(id)
 export const titleOf=id=>isUser(id)?'用户介入 '+(people.indexOf(id)+1):offices.find(x=>x.role===id)?.title
 export const groupOf=slot=>workers.includes(slot)?'work':checks.includes(slot)?'review':
   slot===ARCH?'plan':slot===COUNSEL?'advice':slot===ASSIST?'summary':isUser(slot)?'person':null
-export const stages={plan:'拟案',advice:'轻审',work:'执行',review:'审查',summary:'本地摘要',person:'介入'}
+export const stages={plan:'拟案',advice:'轻审',work:'执行',review:'审查',summary:'成果摘要',person:'介入'}
 export function standard() {
   return {version:1,rows:[[ARCH],[COUNSEL],[people[0]],[...workers],[ASSIST],[...checks],[people[1]]],
     bots:[...roles],off:[]}
@@ -34,7 +34,7 @@ const sameSet=(values,all)=>Array.isArray(values) && values.length===all.length 
 export function validateTopology(input,editing=false) {
   assert(input?.version===1 && Object.keys(input).every(k=>['version','rows','bots','off'].includes(k)),'机构配置版本或字段无效')
   const {rows,bots,off}=input
-  assert(sameSet(bots,roles) && occupant(input,ASSIST)===ASSIST,'每个 Bot 只能出现一次。本地摘要固定使用本机网关')
+  assert(sameSet(bots,roles),'每个 Bot 只能出现一次')
   assert(Array.isArray(off) && off.length<=every.length && off.every(x=>every.includes(x)) &&
     new Set(off).size===off.length,'启停设置包含未知或重复节点')
   assert(Array.isArray(rows) && rows.length<=every.length && rows.every(r=>Array.isArray(r) && r.length>=1 && r.length<=3) &&
@@ -46,7 +46,7 @@ export function validateTopology(input,editing=false) {
     assert(row.every(s=>groupOf(s)===kind) && (row.length===1 || ['work','review'].includes(kind)),
       '执行岗之间或审查岗之间可以并行')
     if(kind==='summary') {
-      assert(last>=2,'本地摘要需要已完成的成果，请放在执行后')
+      assert(last>=2,'摘要需要已完成的成果，请放在执行后')
       continue
     }
     if(kind==='person') continue
@@ -55,7 +55,7 @@ export function validateTopology(input,editing=false) {
     last=rank
   }
   const line=rows.flat()
-  assert(workers.every(w=>line.indexOf(w)<line.indexOf(ASSIST)),'请将本地摘要放在全部执行岗之后')
+  assert(workers.every(w=>line.indexOf(w)<line.indexOf(ASSIST)),'请将成果摘要放在全部执行岗之后')
   if(!editing) assert(workers.some(slot=>on(input,slot)),'请至少激活一个执行岗，才能保存并交付成果')
   return {version:1,rows:rows.map(row=>[...row]),bots:[...bots],off:every.filter(x=>off.includes(x))}
 }
@@ -65,7 +65,7 @@ export function toggle(tree,slot) {
 }
 export function readyLayout(tree,seats) {
   const ready=roles.filter(id=>!tree.off.includes(id) && seats?.some(s=>s.available && s.role===id))
-  const first=ready.find(id=>id!==ASSIST)
+  const first=ready.find(id=>!seats.find(s=>s.role===id)?.gatewayOnly)
   assert(first,'请先在八岗注册或激活至少一个支持派工的 Bot')
   let next={...tree,off:every.filter(id=>isUser(id)?tree.off.includes(id):!ready.includes(id))}
   // Keep a working path even if the only registered model was assigned to
@@ -80,7 +80,7 @@ export function move(tree,slot,action,to) {
   const next=structuredClone(tree)
   const from=next.rows.findIndex(r=>r.includes(slot))
   if(action==='swap') {
-    assert(roles.includes(slot) && roles.includes(to) && ![slot,to].includes(ASSIST),'请把介入点或本地摘要拖到两层之间的连线上')
+    assert(roles.includes(slot) && roles.includes(to),'请把介入点拖到两层之间的连线上')
     const a=roles.indexOf(slot),b=roles.indexOf(to)
     ;[next.bots[a],next.bots[b]]=[next.bots[b],next.bots[a]]
   } else {

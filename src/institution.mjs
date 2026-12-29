@@ -6,7 +6,7 @@ import { titleOf, groupOf, move, on, people, isUser, location, automaticPhases, 
 
 const name=(t,slot)=>isUser(slot)?titleOf(slot):titleOf(occupant(t,slot))
 const groupName=(tree,row)=>row.map(s=>name(tree,s)).join('、')
-const caption=(s,slot)=>!s?.available?s?.status||'未读名册':slot===ASSIST?'本机 Qwen':
+const caption=s=>!s?.available?s?.status||'未读名册':
   modelName(s.model||s.defaultModel).split('/').at(-1)||s.agent||'已绑定'
 const change=(tree,slot)=>slot!==occupant(tree,slot)
 const nodeSelector='[data-org]'
@@ -34,7 +34,7 @@ export function nodeForm(t,slot,seats) {
   return html`<div class="line"><strong>${titleOf(id)}${change(t,slot)?'岗承办 · '+titleOf(slot):''}</strong>
     ${flag(enabled?'已激活':'未激活',enabled?'good':'')}</div>
     ${human ? html`<p>当前时机 · ${location(t,slot)}</p><small>放在拟案、轻审、执行或审查之前会暂停等候。放在立项或交付位置可直接裁定。昏君模式跳过常规介入点。</small>`:
-      html`<p>${id}</p><small>${index>=0?caption(seats[index],slot)+' · '+seats[index].status:'暂时无法获取名册'}。${slot===ASSIST?'本地摘要只能放在全部执行岗之后。':'互换职责后，头像、模型与思考深度随 Bot 移动。'}</small>`}
+      html`<p>${id}</p><small>${index>=0?caption(seats[index])+' · '+seats[index].status:'暂时无法获取名册'}。${slot===ASSIST?'摘要放在全部执行岗之后，按案勾选启用。':'互换职责后，头像、模型与思考深度随 Bot 移动。'}</small>`}
     <div class="buttons">${btn('orgToggle',enabled?'停用此节点':'激活此节点','','power',slot)}
       ${index>=0 && btn('seat','岗位设置','link','people',index)}</div>
     ${options.length>0 && html`${select('orgDestination','调整运行链路',options,options[0].id)}
@@ -65,7 +65,7 @@ function node(t,slot,seats) {
   const enabled=on(t,slot),human=isUser(slot), id=occupant(t,slot)
   const seat=seats?.find(s=>s.role===id)
   const item=offices.find(o=>o.role===slot)
-  const sub=human?location(t,slot):caption(seat,slot)
+  const sub=human?location(t,slot):caption(seat)
   const label=titleOf(slot), duty=change(t,slot)?'由'+titleOf(id)+'岗承办':item?.office
   const state=enabled?'已激活':'未激活'
   const hint=human?sub:duty+' · '+sub
@@ -87,7 +87,7 @@ export function institutionView(state,ui) {
   const points=people.filter(s=>on(t,s)).length
   const missing=roles.filter(slot=>on(t,slot) && slot!==ASSIST &&
     ui.seats?.find(s=>s.role===occupant(t,slot) && !s.available))
-  const available=ui.seats?.some(s=>s.available && s.role!==ASSIST && !t.off.includes(s.role))
+  const available=ui.seats?.some(s=>s.available && !s.gatewayOnly && !t.off.includes(s.role))
   const auto=automaticPhases(t,'wise')
   const notices=[
     !on(t,ARCH) && '未设专职拟案，首位执行者兼拟任务书。',

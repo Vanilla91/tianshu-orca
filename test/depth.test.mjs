@@ -7,9 +7,9 @@ import { ARCH, ENG, ASSIST } from '../src/contracts.mjs'
 import { Native, readCatalog, settingsOf, summaryBody } from '../src/orca.mjs'
 import { readDefaults } from '../src/bot-defaults.mjs'
 import { Engine } from '../src/engine.mjs'
-import { effortOptions } from '../src/identity.mjs'
+import { effortOptions, gatewayAgent, gatewayModel, summaryTarget } from '../src/identity.mjs'
 import { encode } from '../src/ui.mjs'
-import { appointForm, summaryForm } from '../src/seats.mjs'
+import { appointForm } from '../src/seats.mjs'
 
 const agents=[{id:'codex',name:'Codex'},{id:'other',name:'备用'}]
 const catalog={
@@ -171,12 +171,22 @@ test('投递瞬间深度变化，即使 Bot 和模型相同也禁止发送',asyn
   await assert.rejects(f.native.send(await f.project(),a),e=>e.notSent && /名册变化/.test(e.message))
   assert.equal(f.sends.length,1)
 })
-test('本地摘要深度仅写入本项目 Qwen 请求，不允许跨岗、任命云模型或在演练中调用',async t=>{
+test('保留可选本机网关的深度设置，旧项目可切换接入方式，其他岗位不可冒用网关',async t=>{
   const f=await fixture(t)
-  const who={role:ASSIST,bot:f.rows.find(x=>x.name===ASSIST).id}
-  const change=effort=>f.op('summaryEffort',{...who,effort})
-  await assert.rejects(f.op('summaryEffort',{...who,role:ENG,effort:'low'}))
-  await assert.rejects(f.op('appoint',{...who,agent:'codex',model:'candidate',applyNative:true}))
+  f.rows.splice(f.rows.findIndex(r=>r.name===ASSIST),1)
+  const who={role:ASSIST,agent:gatewayAgent.id,model:gatewayModel.id,bot:null}
+  const seat=async()=>(await f.op('roster')).seats.find(x=>x.role===ASSIST)
+  const change=async(effort,settings={})=>{
+    const current=await seat()
+    return f.op('register',{...who,bot:current.id,previousPin:current.id,expected:current,effort,...settings})
+  }
+  await assert.rejects(f.op('register',{...who,role:ENG}),/摘要/)
+  await f.op('register',who)
+  const old=await f.project()
+  old.db.summaryEffort='high'
+  await old.save()
+  f.reload()
+  assert.equal((await seat()).effort,'high')
   await assert.rejects(change('max'))
   for(const v of ['low','high','xhigh','off']) {
     await change(v)
@@ -187,11 +197,11 @@ test('本地摘要深度仅写入本项目 Qwen 请求，不允许跨岗、任�
   assert.throws(()=>summaryBody([],'arbitrary'))
   assert.ok(!Object.hasOwn(summaryBody([],null),'reasoning_effort'))
   f.reload()
-  const s=(await f.op('roster')).seats.find(x=>x.role===ASSIST)
-  assert.equal(s.summaryEffort,'off')
-  assert.match(encode(summaryForm(s)),/关闭/)
+  const s=await seat()
+  assert.equal(s.effort,'off')
+  assert.match(encode(appointForm(s,gatewayAgent.id,[gatewayAgent],[gatewayModel])),/关闭/)
   assert.ok(!f.commands.some(a=>a[1]==='set'))
-  await f.op('new',{mode:'native',goal:'摘要',optional:true})
+  await f.op('new',{mode:'native',goal:'摘要',optional:true,summaryTarget:summaryTarget(s)})
   await f.tick();await f.tick();await f.approve();await f.tick()
   f.finishAll()
   const p=await f.project()
@@ -203,7 +213,11 @@ test('本地摘要深度仅写入本项目 Qwen 请求，不允许跨岗、任�
   await engine.advance(p.db.runs[0])
   assert.deepEqual(calls,['off'])
   await change('default')
-  assert.equal((await f.project()).db.summaryEffort,null)
+  assert.equal((await seat()).effort,null)
+  await change('',{agent:'codex',model:'candidate'})
+  assert.equal((await seat()).id,s.id)
+  assert.equal((await seat()).model,'candidate')
+  assert.equal((await seat()).gatewayOnly,undefined)
 })
 test('只读设置跟随原生更改，核对同 ID、岗位名、Agent 和本机归属，旧版数据库安全降级',async t=>{
   const sqlite=process.getBuiltinModule?.('node:sqlite')

@@ -1,8 +1,7 @@
 import { html, btn, flag, date, select, icon } from './ui.mjs'
-import { portraits, identity, avatarSize, validAvatar, modelName, effortName, effortOptions, summaryModel } from './identity.mjs'
+import { portraits, identity, avatarSize, validAvatar, modelName, effortName, effortOptions, isGateway, gatewayAgent } from './identity.mjs'
 
-const localOnly=s=>s.role==='TIANSHU-Dispatcher'
-const visibleModel=s=>localOnly(s)?summaryModel.id:s.model || s.defaultModel || ''
+const visibleModel=s=>s.model || s.defaultModel || ''
 const caption=s=>modelName(visibleModel(s)) || s.agent || '未设置'
 const depth=s=>s.effort ? '思考 '+effortName(s.effort) : s.source?'默认深度':''
 export function portrait(seat,override=seat.avatar,preview=false) {
@@ -16,8 +15,7 @@ export function portrait(seat,override=seat.avatar,preview=false) {
 }
 
 export function seatRow(s,i) {
-  const sub=localOnly(s)?s.summaryEffort?'思考 '+effortName(s.summaryEffort):'本机网关':
-    s.model||s.effort?depth(s):s.defaultModel?'目录默认':depth(s)
+  const sub=isGateway(s)&&!s.effort?'本机网关':s.model||s.effort?depth(s):s.defaultModel?'目录默认':depth(s)
   return html`<button class="item person" data-act="seat" data-id="${i}">
     ${portrait(s)}
     <span class="grow"><strong>${s.office} · ${s.title}</strong>
@@ -34,27 +32,24 @@ export function seatDetail(s) {
     </div>${btn('avatarEditor','更换头像','link')}
     </section>
     <div class="line"><b>${s.role}</b>${flag(s.status,s.available?'good':'warn')}</div>
-    ${localOnly(s) ? html`<p>本地摘要直接使用 Qwen 网关。思考深度为${s.summaryEffort?effortName(s.summaryEffort):'网关默认'}。</p>
-      ${s.available && btn('summarySettings','设置本地摘要思考深度','primary wide','people')}` :
-      html`${s.status!=='空缺' && html`<dl class="settings-list">
-        <dt>接入方式</dt><dd>${s.agent||'未设置'}</dd>
+    ${s.status!=='空缺' && html`<dl class="settings-list">
+        <dt>接入方式</dt><dd>${isGateway(s)?'本机网关':s.agent||'未设置'}</dd>
         <dt>型号</dt><dd>${modelName(s.model)|| (s.defaultModel?'目录默认 · '+modelName(s.defaultModel):s.source?'跟随默认':'宿主未提供')}</dd>
         <dt>思考深度</dt><dd>${s.effort?effortName(s.effort)+' · '+s.effort:s.source?'跟随模型默认':'宿主未提供'}</dd>
       </dl>`}
       ${s.source==='receipt' && html`<small>最近一次 Orca 任命回执 · ${date(s.confirmed)}。在 Bot 原生设置中改过型号时，请在此重新选定。</small>`}
       ${!s.source && s.agent && html`<small>Orca 名册未返回个人设置。头像参考模型目录或接入方式。</small>`}
       ${s.available && html`<div class="buttons">${btn(pinned?'appointment':'pinConfigure',
-        pinned?'设置模型与思考深度':'绑定并设置模型与思考深度','primary wide','people')}</div>`}`}
+        pinned?'设置模型与思考深度':'绑定并设置模型与思考深度','primary wide','people')}</div>`}
     ${s.status==='身份变更'&&html`<p class="alert">同名岗位的原生 ID 已变化，重新绑定只影响新任务。</p>`}
     ${s.status==='空缺' && html`<section class="registration">
       <h3>注册项目 Bot</h3>
-      <p>${localOnly(s)?'固定使用本机 Qwen 网关，仅生成成果索引。':'首次保存模型即自动注册。派工时在本工作区新建独立 Orca 聊天。'}不会创建全局 Bot。</p>
+      <p>首次保存模型即自动注册。派工时在本工作区新建独立 Orca 聊天，不会创建全局 Bot。</p>
       ${s.pinned && html`<p class="warn-text">原绑定已空缺。注册后将用新身份接收后续派工。</p>`}
-      ${localOnly(s)?btn('registerSummary','注册本机摘要岗','primary wide','plus'):
-        btn('appointment','选择模型并注册','primary wide','plus')}
+      ${btn('appointment','选择模型并注册','primary wide','plus')}
       <small>如已在 Orca 手动创建同名 Bot，请刷新后绑定。</small>
     </section>`}
-    ${s.source==='project' && html`<p>项目 Bot · 仅本工作区可见，${localOnly(s)?'使用本地摘要网关。':'派工使用独立 Orca 聊天。'}</p>
+    ${s.source==='project' && html`<p>项目 Bot · 仅本工作区可见，${isGateway(s)?'使用本机摘要网关，切换接入方式即可换用其他模型。':'派工使用独立 Orca 聊天。'}</p>
       ${s.available && s.candidate && html`<p>已发现同名原生 Bot · ${s.candidate.agent}。切换后沿用它的默认设置。</p>
         ${btn('adopt','后续派工改用原生 Bot','wide','pin')}`}`}
     ${s.status==='已暂停' && html`<p>请先在 Orca 恢复此 Bot，再核对名册。</p>`}
@@ -103,13 +98,6 @@ function effortPicker(model,seat,changed) {
         ${i>=2 && html`<small>${item.id}</small>`}</span>
     </label>`)}</div></fieldset>`
 }
-export function summaryForm(seat) {
-  return html`<section class="seat-card">${portrait(seat)}<div class="grow"><strong>${summaryModel.id}</strong>
-    <small>当前深度 · ${seat.summaryEffort?effortName(seat.summaryEffort):'网关默认'}</small></div></section>
-    ${effortPicker(summaryModel,seat,false)}
-    <p class="muted">仅对本项目下次启用的本机摘要生效。使用固定 Qwen 网关，不改动原生 Bot 或其他项目。</p>
-    <div class="buttons seat-actions">${btn('backToSeat','返回','','back')}${btn('saveSummaryEffort','保存本项目设置','primary grow','check')}</div>`
-}
 export function appointForm(seat,agent,agents,models,choice='',error='') {
   const registering=seat.status==='空缺'
   const workspace=registering||seat.source==='project'
@@ -135,6 +123,7 @@ export function appointForm(seat,agent,agents,models,choice='',error='') {
       ...models.map(m=>({id:m.id,name:counts.get(m.name)>1?m.name+' · '+m.id:m.name}))],choice)}
     ${error && html`<p class="muted">${error}</p>`}
     ${effortPicker(selected,seat,changed)}
-    <p class="muted">${hint}${workspace?registering?'保存即在当前工作区注册 Bot。派工使用 Orca 聊天，可能消耗所选模型额度。':'仅更新本项目 Bot 的后续派工。':'保存会更改此 Bot 的原生默认值，其他项目和使用默认值的会话也会受影响。'}</p>
+    <p class="muted">${hint}${agent===gatewayAgent.id?'仅在本机 127.0.0.1:8091 生成摘要。要换用其他模型，请更换接入方式。':
+      workspace?registering?'保存即在当前工作区注册 Bot。派工使用 Orca 聊天，可能消耗所选模型额度。':'仅更新本项目 Bot 的后续派工。':'保存会更改此 Bot 的原生默认值，其他项目和使用默认值的会话也会受影响。'}</p>
     <div class="buttons seat-actions">${btn('backToSeat','返回','','back')}${btn('appoint',registering?'保存并注册 Bot':workspace?'保存项目 Bot':'保存到原生 Bot','primary grow','check')}</div>`
 }

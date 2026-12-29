@@ -2,7 +2,7 @@
 
 **在 Orca 侧栏里，给 AI 分配岗位，画出它们的工作顺序。** 例如，让考据岗先找齐材料，工程岗再写报告，两位审查者各自核对同一版成果。你可以在写报告前介入，也可以等审查结束再看结果。
 
-[下载 v1.2.0](https://github.com/Vanilla91/tianshu-orca/releases/download/v1.2.0/tianshu-orca-v1.2.0.zip) · [版本与校验值](https://github.com/Vanilla91/tianshu-orca/releases/tag/v1.2.0) · [使用手册](docs/guide.md) · [问题反馈](https://github.com/Vanilla91/tianshu-orca/issues)
+[下载 v1.3.0](https://github.com/Vanilla91/tianshu-orca/releases/download/v1.3.0/tianshu-orca-v1.3.0.zip) · [版本与校验值](https://github.com/Vanilla91/tianshu-orca/releases/tag/v1.3.0) · [使用手册](docs/guide.md) · [问题反馈](https://github.com/Vanilla91/tianshu-orca/issues)
 
 <p align="center">
   <img src="docs/roster.png" width="34%" alt="八岗名册，按实际任职模型显示头像和思考深度">
@@ -21,7 +21,7 @@
 在已注册 Orca CLI 的终端执行以下命令。Linux 上请使用 `orca-ide`。
 
 ```sh
-orca plugin install Vanilla91/tianshu-orca@v1.2.0 --json
+orca plugin install Vanilla91/tianshu-orca@v1.3.0 --json
 ```
 
 首次安装可执行代码时，Orca 会返回 `approval_required`。核对来源、版本和权限后，运行它给出的带 `--approve` 的完整命令。打开一个本机工作区，在右侧栏选择 **天枢 · TIANSHU**。
@@ -59,7 +59,7 @@ orca plugin open vanilla91.tianshu --panel tianshu
 3. 准备使用真实模型时，先在 Orca 完成 Agent 登录与工作目录授权，再打开 **八岗 → 空缺岗位 → 选择模型并注册**。选好接入方式、模型和思考深度，点 **保存并注册 Bot**。首次保存会自动生成并绑定本工作区的项目 Bot，后续换模型沿用同一个身份。
 4. 只有一个模型也能开始。在 **机构 → 仅用在任岗** 保留已激活且在任的 Bot，再回「案牍」提交目标。只有一席时它会兼做拟案和执行，交付说明会注明没有独立审查。
 
-例如，可以要求生成一份带来源的 `findings.json` 和一份引用该文件的 `summary.md`。在「输入文件及本地摘要」中填入材料的工作区相对路径，每行一个。立项时可在依赖图上看到哪些步骤并行、哪些要等前一步交付。
+例如，可以要求生成一份带来源的 `findings.json` 和一份引用该文件的 `summary.md`。在「输入文件及成果摘要」中填入材料的工作区相对路径，每行一个。立项时可在依赖图上看到哪些步骤并行、哪些要等前一步交付。
 
 ## 机构设置
 
@@ -74,7 +74,7 @@ orca plugin open vanilla91.tianshu --panel tianshu
 | 停用或重新激活 | 在 Bot 或用户介入卡片上单击右键。也可单击卡片选动作，或聚焦后按 `Delete` |
 | 撤回改动 | 点击「撤销」或按 `Ctrl+Z`。点击「恢复默认」可回到原始拓扑 |
 
-**改动自动保存，只影响本工作区的新案。** 旧案继续沿用建案时的图。执行岗至少保留一个。本机摘要只处理已完成的成果，可在执行结束后的连线间移动。
+**改动自动保存，只影响本工作区的新案。** 旧案继续沿用建案时的图。执行岗至少保留一个。成果摘要可在全部执行结束后的连线间移动，也可和其他普通 Bot 交换职责。
 
 明君按图介入，圣人还会逐项请求允行，昏君跳过常规介入点。立项或交付位置没有激活的介入点时，新案页会列出委托范围和次数上限。超限、争议或原生成果含未测项等情况仍会转人工。[查看重排示例与运行规则](docs/guide.md#调整机构和介入点)
 
@@ -91,7 +91,7 @@ orca plugin open vanilla91.tianshu --panel tianshu
 | 尚书省 | `TIANSHU-Engineer` | 工程实现 |
 | 尚书省 | `TIANSHU-Researcher` | 资料考据 |
 | 尚书省 | `TIANSHU-Specialist` | 处理攻坚任务 |
-| 尚书省 | `TIANSHU-Dispatcher` | 可选的本机 Qwen 成果索引 |
+| 尚书省 | `TIANSHU-Dispatcher` | 可选的成果摘要，按所选模型整理文件索引 |
 | 御史台 | `TIANSHU-Inspector` | 全面验收 |
 | 御史台 | `TIANSHU-Auditor` | 重点审计 |
 
@@ -101,7 +101,14 @@ orca plugin open vanilla91.tianshu --panel tianshu
 
 - 档位来自 Orca 当次返回的型号目录。切换型号后会重新列出选项。没有提供档位的型号会显示说明。更换接入方式时可以选它的默认型号。
 - 原生岗位调用 [`orca bot set`](https://github.com/stablyai/orca/blob/v1.4.324/docs/site/content/docs/cli/reference.mdx#bots)，会影响其他项目和使用这个 Bot 默认值的会话。已记录的派工保留原身份。任务书不能覆写型号或深度。
-- 本地摘要岗固定使用 `127.0.0.1:8091` 的 Qwen 网关。关闭、低、高、极高四档和恢复默认只作用于当前项目的后续摘要。关闭思考与关闭摘要是两个独立选项。网关不可用时跳过。
+
+### 给成果摘要换模型
+
+**八岗 → 成果摘要 → 设置模型与思考深度**。先选接入方式，再选该接入方式提供的型号和思考深度。原来使用本机网关的项目 Bot 也可以直接切换，保留原有身份和自定义头像。无需安装 Qwen。
+
+新案默认关闭摘要。展开 **案牍 → 输入文件及成果摘要**，核对承办模型后勾选「本案启用」。也可在这里直接点「设置摘要模型」。启用后，每轮执行或整改完成时，摘要岗根据任务编号、文件名和工作摘要整理索引。使用联网模型可能消耗额度。
+
+模型或承办身份在派工前改变时，本轮摘要会跳过。等待时可点「跳过本轮摘要」，已启动的会话仍可能运行。旧版仅授权本机处理的案卷不会自动把材料发给新模型。[查看摘要材料与升级规则](docs/guide.md#成果摘要)
 
 ### 改头像
 

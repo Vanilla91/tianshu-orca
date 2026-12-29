@@ -1,11 +1,12 @@
 import {
   COUNSEL, ASSIST, AUDIT, INSPECT, SPECIAL, constructionRelay, canExecute, offices, need, event, now, uid, hash,
-  str, list, uniq, one, revise, adviceOf, approvalFor, frozen, specification, reviewOf, pretty,
+  str, list, uniq, one, exact, revise, adviceOf, approvalFor, frozen, specification, reviewOf, pretty,
   actorFor, confirmedExit, quotaExit, integer
 } from './contracts.mjs'
 import { collect, snapshot, checkSnapshot, deliver, verifyResult, saveCheckpoint, retainDrafts, checkpointFiles, verifyRecords, decisionRecord } from './vault.mjs'
-import { executionReport, inspectPacket, makeAttempt, openResponse, practice, bridgeGoal } from './packets.mjs'
+import { executionReport, inspectPacket, makeAttempt, openResponse, practice, bridgeGoal, summarySource } from './packets.mjs'
 import { Native, summarize } from './orca.mjs'
+import { summaryTarget } from './identity.mjs'
 import { occupant, on, canRelay, isDefault, validateTopology, automaticPhases } from './topology.mjs'
 import { flowOf, phaseAuto, subjectOf, activeReviews, verifyRoute, routedPlan, nextMove } from './routing.mjs'
 
@@ -22,7 +23,7 @@ export function deadline(value) {
 const stepKey = (run,s) => [run.version,run.round,s.kind,s.task || '-'].join('.')
 function executionCount(run) { return run.attempts.filter(a=>jobs(a) && !a.notSent).length }
 
-export function create(project, { goal, title, mode, inputs = [], optional = false, knowledge, redesign,
+export function create(project, { goal, title, mode, inputs = [], optional = false, summaryTarget:target, knowledge, redesign,
     governance='wise', delegate=false, maxWork=8 }) {
   one(mode,['practice','native'],'运行模式')
   one(governance,['wise','sage','foolish'],'治道')
@@ -41,6 +42,10 @@ export function create(project, { goal, title, mode, inputs = [], optional = fal
     run.topologyHash=hash(tree)
     run.passed=[]
     if(!on(tree,ASSIST)) run.optional=false
+  }
+  if(run.optional && target) {
+    need(target.role===occupant(tree,ASSIST),'摘要承办岗已变化，请核对机构设置')
+    run.summaryTarget=target
   }
   if(auto.length && run.topology) need(maxWork>=flowOf(run).teams.length,'委托上限不能少于串行执行组数')
   run.inputs = project.inputFiles(run,inputs)
@@ -78,7 +83,7 @@ export function choose(project, run, selected, current, relay=[], automatic=fals
   const record = decisionRecord(project,folder+'approved.json','approval',{plan:run.plan,original:run.original,advice:run.advice,
     selected,relay:run.relay||[],approval:run.approval,inputs:run.inputs,knowledge:run.knowledge,
     governance:run.governance||'wise',mandate:run.mandate||null,redesign:run.redesign,spec,
-    ...(run.topology?{topology:run.topology}:{})})
+    ...(run.topology?{topology:run.topology}:{}),...(run.summaryTarget?{summaryTarget:run.summaryTarget}:{})})
   run.planRecord = record
   run.phase = 'work'
   event(project.db,run,'立项冻结',run.approval.hash)
@@ -205,6 +210,28 @@ function ticketFor(run,step,seat) {
   return {...target,id:hash([run.id,run.scope,run.phase,run.approval?.hash||null,step.checkpoint||null,target])}
 }
 
+// A skip is scoped to this exact round and attempt. It does not cancel an
+// existing Orca conversation or authorize another model to receive material.
+export function pendingSummary(run) {
+  if(run.phase!=='review' || !run.summaryTarget || run.assistant || !nextMove(run,nextSteps(run)).summary) return null
+  const a=lastFor(run,stepKey(run,{kind:'summary'}))
+  return a && openAttempt(a) ? a.id : run.tickets?.find(t=>t.kind==='summary')?.id || null
+}
+function omitSummary(p,run,reason) {
+  run.assistant={skipped:true,reason}
+  run.tickets=[]
+  event(p.db,run,'跳过可选摘要',reason)
+}
+export function skipSummary(p,run,token) {
+  need(!run.paused && token && token===pendingSummary(run),'本轮摘要已结束或派工已变化')
+  const a=run.attempts.find(x=>x.id===token)
+  if(a) {
+    a.status='skipped'
+    a.detail='本人选择不等待此摘要，保留派工记录'
+  }
+  omitSummary(p,run,a?'已跳过本轮摘要，原会话可能仍在运行':'本人跳过本轮摘要，未派工')
+}
+
 export function nextSteps(run) {
   let steps = []
   const flow=flowOf(run)
@@ -312,6 +339,15 @@ export class Engine {
       } else if (a.kind === 'advice') {
         run.advice = adviceOf(result,run.original)
         run.phase = 'approval'
+      } else if (a.kind==='summary') {
+        frozen(run)
+        const target=run.summaryTarget
+        need(target && target.role===a.role && target.bot===a.bot && target.agent===a.agent &&
+          target.model===a.model && target.effort===a.effort && target.route===(a.transport||'native'),'摘要身份与授权不符')
+        const sourceHash=hash(summarySource(run))
+        need(sourceHash===hash(p.fs.json(a.request.file).material.index),'成果摘要材料已变化')
+        exact(result,['summary'],'成果摘要')
+        run.assistant={skipped:false,attempt:a.id,summary:str(result.summary,'成果摘要',4000),sourceHash,at:now()}
       } else if (jobs(a)) {
         frozen(run)
         const report = executionReport(result)
@@ -387,21 +423,54 @@ export class Engine {
     }
     if (changed) await p.save()
   }
-  async summarize(run) {
-    if(run.assistant) return
+  async summarize(run,permit) {
     const p=this.p
     frozen(run)
-    for(const t of run.plan.tasks) verifyResult(p,run,t.id)
-    if (run.optional && run.mode === 'native' && !p.db.holds[ASSIST]) {
-      run.assistant = {skipped:true, reason:'摘要状态未确认，恢复时不重复请求'}
+    const skip=async reason=>{
+      omitSummary(p,run,reason)
       await p.save()
-      try {
-        const seat = (await this.seats(run)).find(r=>r.role === ASSIST)
-        run.assistant = seat?.available ? await this.optional(run,p.db.summaryEffort||null) :
-          {skipped:true,reason:'本地摘要岗位不可用'}
-      } catch { run.assistant = {skipped:true, reason:'本机服务异常'} }
-    } else run.assistant = { skipped:true,reason:'未启用可选摘要或岗位停任' }
-    event(p.db,run,run.assistant.skipped ? '跳过可选摘要' : '本地摘要完成',run.assistant.reason || run.assistant.sourceHash)
+    }
+    if(!run.optional || run.mode!=='native' || !on(run.topology,ASSIST)) return skip('本案未启用成果摘要')
+    // A v1.2 checkbox authorized loopback only, never a new Agent or model.
+    if(!run.summaryTarget) return skip('旧案没有指定摘要模型，未发送材料')
+    const role=occupant(run.topology,ASSIST)
+    const step={kind:'summary',role,slot:ASSIST,key:stepKey(run,{kind:'summary'})}
+    const prior=lastFor(run,step.key)
+    if(prior) {
+      if(openAttempt(prior)) return
+      need(prior.status==='failed','摘要回执与案卷不一致')
+      return skip('本轮摘要未完成，未改派其他模型。详情见派工记录。')
+    }
+    checkSnapshot(p,run)
+    let seat
+    try { seat=(await this.seats(run)).find(s=>s.role===role) }
+    catch { return skip('无法核对摘要岗位，未派工') }
+    if(!seat?.available || hash(summaryTarget(seat))!==hash(run.summaryTarget))
+      return skip('摘要岗位、型号或深度已变化，未发送材料')
+    if(run.governance==='sage') {
+      const ticket=ticketFor(run,step,seat)
+      if(permit!==ticket.id) {
+        if(run.tickets?.[0]?.id!==ticket.id) { run.tickets=[ticket]; await p.save() }
+        return
+      }
+      event(p.db,run,'逐项允行',ticket.key+' · '+ticket.id)
+      run.tickets=[]
+    }
+    if(run.summaryTarget.route==='gateway') {
+      run.assistant={skipped:true,reason:'网关状态未确认，恢复时不重复请求'}
+      await p.save()
+      try { run.assistant=await this.optional(summarySource(run),seat.effort) }
+      catch { return skip('本机网关未完成摘要，未改派其他模型') }
+      event(p.db,run,run.assistant.skipped?'跳过可选摘要':'网关摘要完成',run.assistant.reason||run.assistant.sourceHash)
+      await p.save()
+      return
+    }
+    try { await this.step(run,step,seat) }
+    catch(error) {
+      if(lastFor(run,step.key)) throw error
+      return skip('摘要派工准备未完成，未改派其他模型')
+    }
+    if(lastFor(run,step.key).status==='failed') return skip('摘要投递前被拒绝，未改派其他模型')
   }
   async advance(run,permit=null) {
     const p = this.p
@@ -475,8 +544,9 @@ export class Engine {
         return
       }
       if(move.summary) {
-        await this.summarize(run)
-        await p.save()
+        await this.summarize(run,permit)
+        if(!run.assistant) return
+        permit=null
         continue
       }
       if(move.complete || (steps.length && steps.every(s=>s.status === 'done'))) {
@@ -487,8 +557,7 @@ export class Engine {
         } else if (run.phase === 'review') reveal(p,run)
         else if (['work','repair'].includes(run.phase)) {
           frozen(run)
-          if (!run.topology) await this.summarize(run)
-          else if(!on(run.topology,ASSIST)) run.assistant={skipped:true,reason:'机构设置未激活本地摘要'}
+          if(!on(run.topology,ASSIST)) run.assistant={skipped:true,reason:'机构设置未激活成果摘要'}
           seal(p,run)
         } else throw new Error('阶段记录异常')
         run.blocked = []
@@ -518,8 +587,8 @@ export class Engine {
       for (const step of available) {
         if (started >= capacity) break
         const seat = seats.find(x=>x.role === step.role)
-        if (!seat?.available || (jobs(step) && executionCount(run) >= run.plan.budget)) {
-          blocked.push({role:step.role,task:step.task || null,reason:!seat?.available ? seat?.status || '空缺' : '执行上限已到'})
+        if (!seat?.available || seat.gatewayOnly || (jobs(step) && executionCount(run) >= run.plan.budget)) {
+          blocked.push({role:step.role,task:step.task || null,reason:seat?.gatewayOnly?'本机网关仅可摘要，请换用其他模型':!seat?.available ? seat?.status || '空缺' : '执行上限已到'})
           continue
         }
         if(run.governance==='sage') {
@@ -550,6 +619,7 @@ export class Engine {
   async handoff(run,id,note,keep=[]) {
     need(!run.paused && !['stopped','delivered'].includes(run.phase) && !overdue(run),'当前案件已暂停、终止或超期')
     const a = run.attempts.find(x=>x.id===id)
+    need(a?.kind!=='summary','可选摘要不会重新派工')
     need(a?.status === 'failed' && lastFor(run,a.key) === a && a.round === run.round,'只有已失败的当前动作可交接')
     need(confirmedExit(a.exit) || a.notSent,'前任尚未确认退出')
     if (!a.notSent) {

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import {fixture,tasks} from './fixtures.mjs'
 import {Engine} from '../src/engine.mjs'
 import {dependencyMap,encode} from '../src/ui.mjs'
-import {planOf,revise} from '../src/contracts.mjs'
+import {planOf,revise,ASSIST} from '../src/contracts.mjs'
+import {gatewayModel,gatewayAgent,summaryTarget} from '../src/identity.mjs'
 
 // Fail exactly before the host stores the next content digest. The bytes of
 // the original approval, proof or release must survive an interrupted commit.
@@ -84,7 +85,10 @@ test('原生会话只能由本案已绑定的记录打开，双审未揭示前�
 })
 test('可选摘要失败后仍进入双审，修复版按新实物重新生成摘要',async t=>{
   const f=await fixture(t)
-  await f.op('new',{mode:'native',goal:'独立测试',optional:true})
+  f.rows.splice(f.rows.findIndex(r=>r.name===ASSIST),1)
+  await f.op('register',{role:ASSIST,bot:null,agent:gatewayAgent.id,model:gatewayModel.id})
+  const target=summaryTarget((await f.op('roster')).seats.find(s=>s.role===ASSIST))
+  await f.op('new',{mode:'native',goal:'独立测试',optional:true,summaryTarget:target})
   await f.tick();await f.tick();await f.approve();await f.tick()
   const decideWithFake=async callback=>{
     f.finishAll()
